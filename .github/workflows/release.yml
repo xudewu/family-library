@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   windows-installer:
     runs-on: windows-latest
@@ -48,7 +52,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          shopt -u failglob
           shopt -s nullglob
-          FILES=(release/*.exe release/*.blockmap release/latest.yml)
+          FILES=()
+          for f in release/*.exe release/*.blockmap release/latest.yml; do
+            if [ -f "$f" ]; then FILES+=("$f"); fi
+          done
           if [ ${#FILES[@]} -eq 0 ]; then echo "No release assets found"; ls -la release; exit 1; fi
           gh release upload "$TAG" "${FILES[@]}" --clobber
