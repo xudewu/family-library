@@ -32,3 +32,4 @@ Thumbs.db
 
 # e2e failure debug screenshots
 docs/screenshots/**/_*.png
+release*/
