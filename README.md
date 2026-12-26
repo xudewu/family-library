@@ -6,7 +6,7 @@
   <p>
     <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-1f3a33" />
     <img alt="electron" src="https://img.shields.io/badge/Electron-45-2f6b5e" />
-    <img alt="tests" src="https://img.shields.io/badge/tests-23%20unit%2Fapi%20%2B%2038%20e2e-c99a4b" />
+    <img alt="tests" src="https://img.shields.io/badge/tests-26%20unit%2Fapi%20%2B%2043%20e2e-c99a4b" />
     <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-b4532a" />
   </p>
 </div>
@@ -55,7 +55,15 @@
 | --- | --- |
 | <img src="docs/screenshots/v12/01-desktop-pair-modal.png" alt="手机扫码录入" /> | <img src="docs/screenshots/v12/05-mobile-form.png" alt="手机录入表单" /> |
 
-更多截图见 [`docs/screenshots/`](docs/screenshots/)（v1.1 全流程验收见 [`docs/screenshots/v11/`](docs/screenshots/v11/)，v1.2 手机录入见 [`docs/screenshots/v12/`](docs/screenshots/v12/)）。
+| 分类与自定义字段管理 | 及时自动备份与保护快照 |
+| --- | --- |
+| <img src="docs/screenshots/v13/01-taxonomy-manager.png" alt="分类与自定义字段" /> | <img src="docs/screenshots/v13/05-backup-panel.png" alt="及时自动备份" /> |
+
+| 多维分类筛选与书籍标签 | 藏书盘点 · 多维分类分布 |
+| --- | --- |
+| <img src="docs/screenshots/v13/04-books-multifilter.png" alt="多维分类筛选" /> | <img src="docs/screenshots/v11/13-collection.png" alt="多维分类分布" /> |
+
+更多截图见 [`docs/screenshots/`](docs/screenshots/)（v1.1 全流程验收见 [`docs/screenshots/v11/`](docs/screenshots/v11/)，v1.2 手机录入见 [`docs/screenshots/v12/`](docs/screenshots/v12/)，v1.3 分类与备份见 [`docs/screenshots/v13/`](docs/screenshots/v13/)）。
 
 ## 功能一览
 
@@ -67,9 +75,10 @@
 - **封面本地化**：远程封面下载到数据目录的 `covers/`，离线也能查看；下载失败、没有封面或远程不可达时，自动生成一张与书名、作者对应的 SVG 封面；也支持上传本地图片、粘贴封面 URL、移除封面。
 - **重复 ISBN 保护**：同一 ISBN 只收藏一次；扫码或搜索到书架上已有的书时，会直接引导到已有图书，而不是重复建档。若已有自己的书与示例书 ISBN 冲突，示例副本会自动让出 ISBN，不污染真实藏书。
 - **完整书目与购置字段**：书名、副标题、原著名 / 原文书名、作者、作者国家 / 地区、作者年代、作者生年、作者卒年、译者、出版社、出版地、出版日期、页数、字数、定价（码洋）、实付金额（实洋）、币种、购买日期、购买渠道、装帧、丛书 / 系列、系列序号、复本册数、适读年龄区间、语言、分类、ISBN（10/13 位校验与格式化）、馆藏位置、标签、内容简介、私人备注、外部评分、信息来源与添加时间。作者国家 / 年代会依据内置常见作者知识库与 Open Library 作者档案自动补全（可随时手动修改）。
-- **书架归属与整理检索**：「在架藏书 / 想读清单 / 已归档」独立 Tab 与计数；支持关键词、阅读状态（含暂停）、购买渠道、资料缺失项（缺字数/缺购置档案/缺出版信息）筛选与渠道、最新购买等排序；网格 / 列表两种视图。
+- **多维精细分类与自定义字段（v1.3 新增）**：系统自带分类树（文学、童书与绘本、历史与人文、社科与思想、科学与技术、艺术与生活、工具与参考等 7 大类及 70+ 细分类）、风格 / 体裁词表（写实主义、童话、绘本、随笔、纪实非虚构等）、适读年龄分档（0–3 / 3–6 / 6–9 / 9–12 / 12–15 / 15–18 / 18+ / 全年龄）；元数据查询时自动推断风格建议。你还可以建立**自定义分类**（一本书可同时归入多个，带颜色标记）和**自定义字段**（单行文本 / 数字 / 日期 / 下拉选项，按自家需要命名），在录入、编辑、详情、筛选、藏书盘点统计与 CSV 导出中全部可用。设置页「配置分类与字段」集中管理。
+- **书架归属与整理检索**：「在架藏书 / 想读清单 / 已归档」独立 Tab 与计数；支持关键词、阅读状态（含暂停）、细分类、风格、适读年龄档、自定义分类、自定义字段值、购买渠道、资料缺失项（缺字数/缺购置档案/缺出版信息）筛选与渠道、最新购买等排序；网格 / 列表两种视图。
 - **编辑与补全**：随时编辑任何字段；对已有 ISBN 的图书点击「更新元数据」，从在线来源补全缺失信息并更新封面；删除图书会一并删除其阅读记录与笔记（有二次确认）。
-- **CSV 导入 / 导出**：导出带阅读统计与全部深度字段的藏书清单（UTF-8 BOM，Excel 可直接打开）；导入支持中英文表头，必须有「书名」列，可选原著名、作者、作者国家、作者年代、作者生卒、译者、ISBN、出版社、出版日期、页数、字数、定价数值、实付金额、购买日期、购买渠道、装帧、丛书、系列序号、语言、分类、位置、标签、简介、备注、封面链接；带封面链接的新书会尝试下载封面。设置页提供 CSV 模板下载。
+- **CSV 导入 / 导出**：导出带阅读统计与全部深度字段的藏书清单（UTF-8 BOM，Excel 可直接打开），含风格、自定义分类与自定义字段列；导入支持中英文表头，必须有「书名」列，可选原著名、作者、作者国家、作者年代、作者生卒、译者、ISBN、出版社、出版日期、页数、字数、定价数值、实付金额、购买日期、购买渠道、装帧、丛书、系列序号、语言、分类、风格、自定义分类、适读年龄下限/上限、自定义字段（按显示名匹配列）、位置、标签、简介、备注、封面链接；带封面链接的新书会尝试下载封面。设置页提供 CSV 模板下载。
 
 ### 阅读记录
 
@@ -110,8 +119,9 @@
 ### 本地优先与数据管理
 
 - **完全本地**：Node.js 内置 SQLite 单文件数据库 + `covers/` 封面目录，无账号、无遥测、无云同步。
-- **完整备份 / 恢复**：设置页可导出 v3 完整 JSON 备份（含藏书、读者、阅读记录与读后感、场次、计划/队列/目标、里程碑与周期复盘及全部深度字段，向后兼容 v1 / v2 备份）；恢复前会展示备份规模并二次确认。封面图片位于数据目录的 `covers/`，迁移电脑时请连同数据目录一起复制（JSON 备份保留封面文件名引用）。
-- **老版本无损升级**：从 v1.0.0 升级到 v1.2.0 时自动执行事务式数据库迁移（v1 → v2 新增字段回填与扩展阅读状态约束；v2 → v3 新增作者国家/年代、系列序号、原著名与私人备注），原有藏书与阅读数据完整保留。
+- **及时自动备份与数据安全（v1.3 新增）**：每次新增或修改记录后约 0.7 秒自动把完整 JSON 快照写入数据目录的 `backups/auto-*.json`（防抖合并连续操作，原子写入 `.tmp → rename`，按设置轮转保留最近 10–200 份）；删除图书、清空全部数据、恢复/导入覆盖等高危操作前，强制立即写一份 `before-*.json` 保护快照，**即使关闭自动备份也会保留**。设置页「及时自动备份与数据安全」可查看记录、开关、调整保留份数、立即备份、下载单份快照，以及一键从保护快照恢复误删数据。文件名严格白名单防路径穿越，所有备份只在本机。
+- **完整备份 / 恢复**：设置页可导出 v4 完整 JSON 备份（含藏书、读者、阅读记录与读后感、场次、计划/队列/目标、里程碑与周期复盘、自定义分类/字段及全部深度字段，向后兼容 v1 / v2 / v3 备份）；恢复前会展示备份规模并二次确认。封面图片位于数据目录的 `covers/`，迁移电脑时请连同数据目录一起复制（JSON 备份保留封面文件名引用）。
+- **老版本无损升级**：从 v1.0.0 升级到 v1.3.0 时自动执行事务式数据库迁移（v1 → v2 新增字段回填与扩展阅读状态约束；v2 → v3 新增作者国家/年代、系列序号、原著名与私人备注；v3 → v4 新增风格、自定义分类、自定义字段与关联表），原有藏书与阅读数据完整保留。
 - **示例书房**：设置页可随时载入 / 清空示例数据；已有自己的藏书或读者时，不会覆盖你的书房名称。
 - **清空全部数据**：需要输入「清空」两个字确认，之后回到首次启动状态。
 
@@ -119,7 +129,7 @@
 
 ### 下载安装包
 
-前往 [GitHub Releases](https://github.com/xudewu/family-library/releases/latest) 下载 `FamilyShelf-Setup-1.2.0.exe`，双击安装即可：
+前往 [GitHub Releases](https://github.com/xudewu/family-library/releases/latest) 下载 `FamilyShelf-Setup-1.3.0.exe`，双击安装即可：
 
 - 支持 Windows 10 / 11（x64）。
 - 安装向导可选择安装目录，默认创建桌面快捷方式与开始菜单项「家藏书架」；卸载时默认保留个人数据。
@@ -162,7 +172,9 @@
 electron/main.cjs        启动本地 Express 服务、创建窗口、PDF 导出与数据目录 IPC
 electron/preload.cjs     通过 contextBridge 暴露最小化桌面能力
 server/app.cjs           REST API、CSV/备份导入导出、静态资源与 SPA 回退
-server/db.cjs            SQLite 表结构、字段解析与 v1 -> v2 -> v3 无损迁移
+server/db.cjs            SQLite 表结构、字段解析与 v1 -> v2 -> v3 -> v4 无损迁移
+server/taxonomy.cjs      系统分类树/风格/适龄词表、自定义分类与自定义字段读写
+server/backup.cjs        及时自动备份、高危操作保护快照、轮转与恢复
 server/mobile.cjs        局域网 IP 探测、6 位配对码与手机端白名单鉴权中间件
 server/library-ext.cjs   读书计划/队列/周期目标、藏书盘点与阅读历程/里程碑计算
 server/metadata.cjs      三来源级联查询、字段合并、作者国家/年代补全、封面下载与 SSRF 防护
@@ -172,10 +184,11 @@ server/covers.cjs        SVG 自动封面与示例封面绘制
 src/                     React 桌面页面、组件、图表与设计系统样式
 src/mobile/              手机竖屏扫码录入页（配对、查重、连续扫码与深度表单）
 mobile.html              手机录入页 HTML 入口
-tests/                   Node 内置测试运行器：23 项单元、API、扩展功能、手机鉴权与真实老库迁移测试
+tests/                   Node 内置测试运行器：26 项单元、API、扩展功能、手机鉴权、真实老库迁移与分类/自动备份测试
 scripts/e2e.cjs          Playwright 驱动真实 Electron 的 20 项端到端回归验收
 scripts/e2e-v11.cjs      v1.1 新流程 11 组全流程端到端验收与截图
 scripts/e2e-mobile.cjs   v1.2 手机扫码录入 7 组端到端验收与截图
+scripts/e2e-v13.cjs      v1.3 多维分类、自定义字段与及时备份 5 组端到端验收与截图
 ```
 
 **主要数据表**
@@ -186,6 +199,9 @@ scripts/e2e-mobile.cjs   v1.2 手机扫码录入 7 组端到端验收与截图
 - `sessions`：一次阅读场次，包含日期、开始时间、分钟、页数、起止页、进度、阅读方式 `mode`、陪伴搭档 `partner_reader_id`、感想、摘抄。
 - `reading_plans`：限期计划（`plan`）、待读队列（`queue`）与周期目标（`goal`），用 `base_progress` 保证剩余目标口径准确。
 - `milestones` / `reviews`：家长手记里程碑与按 `(start_date, end_date, reader_id)` 唯一 upsert 的周期复盘。
+- `custom_categories` / `book_categories`：用户自定义分类与书籍的多对多关联（一本书可归入多个自定义分类）。
+- `custom_fields` / `book_field_values`：用户自定义字段定义（文本/数字/日期/下拉）与每本书的字段值。
+- `books.genre` / `books.category`：风格体裁与细分类（系统词表为推荐，保留自由文本兼容历史数据）。
 
 ## 本地开发与测试
 
@@ -201,7 +217,7 @@ npm run dev
 npm run build:web
 npm run dev:server
 
-# 单元 / API / 迁移测试（23 个用例，含 v1 老库结构迁移、v1.1 扩展功能与 v1.2 手机鉴权/查重）
+# 单元 / API / 迁移测试（26 个用例，含 v1 老库结构迁移、v1.2 手机鉴权/查重与 v1.3 分类/自动备份）
 npm test
 
 # 端到端验收（20 项，启动真实 Electron 窗口，含 PDF 导出与重启持久化）
@@ -212,6 +228,9 @@ npm run test:e2e:v11
 
 # v1.2 手机扫码录入端到端验收（7 组场景 + 桌面/手机截图）
 npm run test:e2e:mobile
+
+# v1.3 多维分类、自定义字段与及时备份端到端验收（5 组场景 + 截图）
+npm run test:e2e:v13
 
 # 生成应用图标（build/icon.ico / icon.png）
 npm run icons
@@ -263,5 +282,5 @@ npm run dist
 ---
 
 <div align="center">
-  <sub>家藏书架 · FamilyShelf v1.2.0 · 为每一个想把一家人的阅读好好收起来的家庭而做</sub>
+  <sub>家藏书架 · FamilyShelf v1.3.0 · 为每一个想把一家人的阅读好好收起来的家庭而做</sub>
 </div>

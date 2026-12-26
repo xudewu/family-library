@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ScanBarcode, Search, PenLine, Camera, CameraOff, ImagePlus, X, ArrowLeft, BookPlus, CheckCircle2, AlertCircle, RefreshCw, Upload, Link as LinkIcon, Sparkles,
+  ScanBarcode, Search, PenLine, Camera, CameraOff, ImagePlus, X, ArrowLeft, BookPlus, CheckCircle2, AlertCircle, RefreshCw, Upload, Link as LinkIcon, Sparkles, Plus,
 } from 'lucide-react';
 import { BrowserMultiFormatReader } from '@zxing/browser';
 import { api, qs, fileToDataUrl } from '../api.js';
@@ -12,8 +12,9 @@ const EMPTY_DRAFT = {
   translators: '', publisher: '', published_date: '', pages: '', word_count: '',
   price: '', list_price: '', purchase_price: '', purchase_date: '', purchase_channel: '', currency: 'CNY',
   shelf_state: 'shelf', ownership: 'owned', copy_count: '1', age_min: '', age_max: '',
-  binding: '', series: '', series_no: '', language: '', category: '', location: '', tags: '', description: '', notes: '', cover_url: '',
+  binding: '', series: '', series_no: '', language: '', category: '', genre: '', location: '', tags: '', description: '', notes: '', cover_url: '',
   source: 'manual', source_url: '', external_rating: '', external_rating_count: '', extra: {},
+  custom_category_ids: [], custom_fields: {},
 };
 
 function extractPrice(v) {
@@ -58,6 +59,7 @@ function toDraft(book) {
     series_no: book.series_no || '',
     language: book.language || '',
     category: book.category || '',
+    genre: book.genre || '',
     location: book.location || '',
     tags: Array.isArray(book.tags) ? book.tags.join(', ') : (book.tags || ''),
     description: book.description || '',
@@ -68,10 +70,12 @@ function toDraft(book) {
     external_rating: book.external_rating == null ? '' : String(book.external_rating),
     external_rating_count: book.external_rating_count == null ? '' : String(book.external_rating_count),
     extra: book.extra || {},
+    custom_category_ids: Array.isArray(book.custom_category_ids) ? book.custom_category_ids : (book.custom_categories || []).map((c) => c.id),
+    custom_fields: book.custom_fields || {},
   };
 }
 
-const CATEGORIES = ['文学', '科幻', '历史', '儿童', '技术', '心理', '哲学', '传记', '社科', '艺术', '经管', '科普', '诗歌', '散文', '推理', '其他'];
+const DEFAULT_CATEGORIES = ['文学', '科幻', '历史', '儿童', '技术', '心理', '哲学', '传记', '社科', '艺术', '经管', '科普', '诗歌', '散文', '推理', '其他'];
 
 export default function BookFormModal({ open, onClose, onSaved, editBook = null, onOpenBook, toast, defaultTab = 'scan', defaultShelfState = 'shelf' }) {
   const isEdit = Boolean(editBook);
@@ -99,6 +103,9 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [backToSearch, setBackToSearch] = useState(false);
+  const [vocab, setVocab] = useState({ categories: DEFAULT_CATEGORIES, genres: [], ageBands: [], customCategories: [], customFields: [] });
+  const [newCatName, setNewCatName] = useState('');
+  const [creatingCat, setCreatingCat] = useState(false);
 
   const videoRef = useRef(null);
   const controlsRef = useRef(null);
@@ -141,6 +148,17 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editBook, defaultTab, defaultShelfState]);
+
+  useEffect(() => {
+    if (!open) return;
+    api('/taxonomy').then((res) => setVocab({
+      categories: res.categories?.length ? res.categories : DEFAULT_CATEGORIES,
+      genres: res.genres || [],
+      ageBands: res.ageBands || [],
+      customCategories: res.customCategories || [],
+      customFields: res.customFields || [],
+    })).catch(() => { /* 保留默认词表 */ });
+  }, [open]);
 
   useEffect(() => { setCoverPreviewError(false); }, [coverPreview]);
 
@@ -293,6 +311,32 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
 
   const setField = (key, value) => setDraft((d) => ({ ...d, [key]: value }));
 
+  const toggleCustomCategory = (id) => setDraft((d) => {
+    const ids = d.custom_category_ids || [];
+    return { ...d, custom_category_ids: ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id] };
+  });
+
+  const setCustomFieldValue = (name, value) => setDraft((d) => ({
+    ...d, custom_fields: { ...(d.custom_fields || {}), [name]: value },
+  }));
+
+  const quickCreateCategory = async () => {
+    const name = newCatName.trim();
+    if (!name) return;
+    setCreatingCat(true);
+    try {
+      const res = await api('/custom-categories', { method: 'POST', body: { name } });
+      setVocab((v) => ({ ...v, customCategories: [...(v.customCategories || []), res.item] }));
+      setDraft((d) => ({ ...d, custom_category_ids: [...(d.custom_category_ids || []), res.item.id] }));
+      setNewCatName('');
+      toast?.('自定义分类已创建并勾选', 'success');
+    } catch (err) { toast?.(err.message || '创建分类失败', 'error'); } finally { setCreatingCat(false); }
+  };
+
+  const applyAgeBand = (band) => {
+    setDraft((d) => ({ ...d, age_min: band.key === 'all' ? '' : String(band.min), age_max: band.key === 'all' ? '' : String(band.max) }));
+  };
+
   const inferAuthor = async () => {
     if (!draft.authors.trim()) { toast?.('请先填写作者名', 'error'); return; }
     try {
@@ -367,6 +411,8 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
       external_rating_count: draft.external_rating_count === '' ? null : Number(draft.external_rating_count),
       source: draft.source || 'manual',
       extra: draft.extra || {},
+      custom_category_ids: draft.custom_category_ids || [],
+      custom_fields: draft.custom_fields || {},
     };
     if (coverData) payload.cover_data = coverData;
     if (removeCover) payload.remove_cover = true;
@@ -632,8 +678,11 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
                 <Field label="丛书 / 系列"><input className="input" value={draft.series} onChange={(e) => setField('series', e.target.value)} /></Field>
                 <Field label="系列序号"><input className="input" value={draft.series_no} onChange={(e) => setField('series_no', e.target.value)} placeholder="如 第 1 册 / 上卷" /></Field>
                 <Field label="语言"><input className="input" value={draft.language} onChange={(e) => setField('language', e.target.value)} placeholder="中文" /></Field>
-                <Field label="分类">
-                  <input className="input" list="category-list" value={draft.category} onChange={(e) => setField('category', e.target.value)} placeholder="文学 / 科幻 / 儿童…" />
+                <Field label="细分类">
+                  <input className="input" list="category-list" value={draft.category} onChange={(e) => setField('category', e.target.value)} placeholder="如：中国当代小说 / 绘本 / 科普…" />
+                </Field>
+                <Field label="风格 / 体裁">
+                  <input className="input" list="genre-list" value={draft.genre} onChange={(e) => setField('genre', e.target.value)} placeholder="如：写实主义 / 童话 / 随笔…" />
                 </Field>
                 <Field label="ISBN"><input className="input" value={draft.isbn} onChange={(e) => setField('isbn', e.target.value)} placeholder="没有可留空" /></Field>
                 <Field label="馆藏位置"><input className="input" list="location-list" value={draft.location} onChange={(e) => setField('location', e.target.value)} placeholder="如：客厅书架 · 第二层" /></Field>
@@ -669,18 +718,64 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
                     {['shelf', 'wishlist', 'archived'].map((k) => <option key={k} value={k}>{SHELF_STATE_LABEL[k]}</option>)}
                   </select>
                 </Field>
-                <Field label="适读年龄" hint="用于子女适龄匹配">
+                <Field label="适读年龄" hint="用于子女适龄匹配" className="span-2">
                   <div className="age-range-input">
                     <input className="input" type="number" min="0" max="120" placeholder="最小" value={draft.age_min} onChange={(e) => setField('age_min', e.target.value)} />
                     <span>–</span>
                     <input className="input" type="number" min="0" max="120" placeholder="最大" value={draft.age_max} onChange={(e) => setField('age_max', e.target.value)} />
                   </div>
+                  {vocab.ageBands?.length > 0 && (
+                    <div className="age-band-chips">
+                      {vocab.ageBands.map((b) => <button type="button" key={b.key} onClick={() => applyAgeBand(b)}>{b.label.split(' · ')[0]}</button>)}
+                    </div>
+                  )}
                 </Field>
+
+                <div className="form-section-title span-2">多维分类与自定义字段</div>
+                <div className="span-2 taxonomy-book-section">
+                  <div className="taxonomy-book-label"><strong>自定义分类</strong><span>可多选，一本书可归入多个分类</span></div>
+                  <div className="taxonomy-chip-list">
+                    {(vocab.customCategories || []).map((c) => {
+                      const active = (draft.custom_category_ids || []).includes(c.id);
+                      return (
+                        <button type="button" key={c.id} className={`taxonomy-chip ${active ? 'active' : ''}`} onClick={() => toggleCustomCategory(c.id)}>
+                          <i style={{ background: c.color || '#B4532A' }} />{c.name}
+                        </button>
+                      );
+                    })}
+                    {(vocab.customCategories || []).length === 0 && <span className="muted-note">还没有自定义分类，可在下方直接新建一个。</span>}
+                  </div>
+                  <div className="quick-cat-row">
+                    <input className="input" value={newCatName} onChange={(e) => setNewCatName(e.target.value)} placeholder="快速新建自定义分类…" maxLength={40} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); quickCreateCategory(); } }} />
+                    <button type="button" className="btn btn-outline btn-sm" onClick={quickCreateCategory} disabled={creatingCat || !newCatName.trim()}>{creatingCat ? <Spinner size={14} /> : <Plus size={14} />}新建并勾选</button>
+                  </div>
+                  {(vocab.customFields || []).length > 0 && (
+                    <div className="custom-fields-box">
+                      <div className="taxonomy-book-label"><strong>自定义字段</strong><span>按自家需要补充的额外信息</span></div>
+                      <div className="form-grid">
+                        {vocab.customFields.map((f) => (
+                          <Field key={f.id} label={f.label || f.name}>
+                            {f.type === 'select' ? (
+                              <select className="input select" value={(draft.custom_fields || {})[f.name] || ''} onChange={(e) => setCustomFieldValue(f.name, e.target.value)}>
+                                <option value="">未填写</option>
+                                {(f.options || []).map((o) => <option key={o} value={o}>{o}</option>)}
+                              </select>
+                            ) : (
+                              <input className="input" type={f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'} value={(draft.custom_fields || {})[f.name] || ''} onChange={(e) => setCustomFieldValue(f.name, e.target.value)} placeholder={f.label || f.name} />
+                            )}
+                          </Field>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <Field label="内容简介" className="span-2"><textarea className="input textarea" rows="4" value={draft.description} onChange={(e) => setField('description', e.target.value)} placeholder="这本书讲了什么？" /></Field>
                 <Field label="私人备注" className="span-2"><textarea className="input textarea" rows="2" value={draft.notes} onChange={(e) => setField('notes', e.target.value)} placeholder="什么时候买的、送给谁、关于这本书的故事…" /></Field>
               </div>
               <datalist id="purchase-channel-list">{PURCHASE_CHANNELS.map((c) => <option key={c} value={c} />)}</datalist>
-              <datalist id="category-list">{CATEGORIES.map((c) => <option key={c} value={c} />)}</datalist>
+              <datalist id="category-list">{(vocab.categories || DEFAULT_CATEGORIES).map((c) => <option key={c} value={c} />)}</datalist>
+              <datalist id="genre-list">{(vocab.genres || []).map((g) => <option key={g} value={g} />)}</datalist>
               <datalist id="location-list">{['客厅书架', '书房', '卧室床头', '儿童房书架', '书房 · 工作台', '书房 · 典藏区', '储物间'].map((c) => <option key={c} value={c} />)}</datalist>
               <div className="form-source-line">
                 <Tag tone="muted">信息来源：{sourceLabel(draft.source)}</Tag>

@@ -60,7 +60,11 @@ test('v1 老数据库无损迁移到 v2（表结构、数据、外键与 CHECK �
 
   // 用 openDatabase 触发迁移
   const db = openDatabase(dir);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+  assert.equal(db.prepare('SELECT genre FROM books WHERE id = 1').get().genre, '');
+  for (const t of ['custom_categories', 'book_categories', 'custom_fields', 'book_field_values']) {
+    assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n, 0);
+  }
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'family_name'").get().value, '老书房');
   const r7 = db.prepare('SELECT * FROM readings WHERE id = 7').get();

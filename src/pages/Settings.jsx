@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Database, Download, Upload, FolderOpen, Info, AlertTriangle, RefreshCw, Sparkles, Trash2, ShieldCheck, FileJson, FileSpreadsheet, BookOpen, CheckCircle2, ExternalLink, HardDrive, Smartphone, QrCode,
+  Database, Download, Upload, FolderOpen, Info, AlertTriangle, RefreshCw, Sparkles, Trash2, ShieldCheck, FileJson, FileSpreadsheet, BookOpen, CheckCircle2, ExternalLink, HardDrive, Smartphone, QrCode, Layers,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { ConfirmModal, Field, SectionHead, Spinner, Tag } from '../components/ui.jsx';
+import TaxonomyManager from '../components/TaxonomyManager.jsx';
+import BackupPanel from '../components/BackupPanel.jsx';
 import { todayStr } from '../utils.js';
 
 async function downloadUrl(url, filename) {
@@ -29,6 +31,7 @@ export default function Settings({ overview, refresh, bump, toast, focus = '', o
   const [pendingRestore, setPendingRestore] = useState(null);
   const [confirm, setConfirm] = useState(null); // {type:'demo-clear'|'demo-load'|'reset'}
   const [resetText, setResetText] = useState('');
+  const [taxonomyOpen, setTaxonomyOpen] = useState(false);
   const backupInputRef = useRef(null);
   const csvInputRef = useRef(null);
   const importSectionRef = useRef(null);
@@ -147,7 +150,7 @@ export default function Settings({ overview, refresh, bump, toast, focus = '', o
             <div><span>藏书</span><strong>{stats.books || 0} 本</strong></div>
             <div><span>家庭成员</span><strong>{stats.readers || 0} 位</strong></div>
             <div><span>阅读记录</span><strong>{stats.totalSessions || 0} 次</strong></div>
-            <div><span>当前版本</span><strong>v{overview?.version || '1.2.0'}</strong></div>
+            <div><span>当前版本</span><strong>v{overview?.version || '1.3.0'}</strong></div>
           </div>
           {appInfo?.dataDir && (
             <div className="data-dir-box">
@@ -172,11 +175,25 @@ export default function Settings({ overview, refresh, bump, toast, focus = '', o
         </section>
 
         <section className="panel settings-card">
+          <SectionHead title="分类体系与自定义字段" subtitle="系统自带细分类、风格、适龄词表，也可以按自家习惯自由扩充" />
+          <div className="settings-action-row">
+            <span className="sa-icon tone-blue"><Layers size={20} /></span>
+            <div>
+              <strong>管理自定义分类与自定义字段</strong>
+              <p>系统提供分类树（如「中国当代小说」「绘本」「少儿科普」）、风格体裁与适读年龄分档；你还能建立多个自定义分类给同一本书打标，并新增文本、数字、日期、下拉等自定义字段，用于录入、筛选、统计和 CSV 导出。</p>
+            </div>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => setTaxonomyOpen(true)}><Layers size={15} />配置分类与字段</button>
+          </div>
+        </section>
+
+        <BackupPanel toast={toast} onRestored={() => { refresh?.(); bump?.(); }} />
+
+        <section className="panel settings-card">
           <SectionHead title="完整备份与恢复" subtitle="迁移电脑或重装系统前，先导出一份完整备份" />
           <div className="settings-action-list">
             <div className="settings-action-row">
               <span className="sa-icon tone-green"><FileJson size={20} /></span>
-              <div><strong>导出完整备份（JSON）</strong><p>包含全部藏书、读者、阅读记录、阅读场次与笔记。封面图片位于数据文件夹的 covers 目录。</p></div>
+              <div><strong>导出完整备份（JSON）</strong><p>包含全部藏书、读者、阅读记录、场次笔记、自定义分类与自定义字段值。封面图片位于数据文件夹的 covers 目录。</p></div>
               <button type="button" className="btn btn-outline btn-sm" onClick={() => doDownload('/api/export/backup', `family-shelf-backup-${todayStr()}.json`, 'backup')} disabled={Boolean(busy)}>{busy === 'backup' ? <Spinner size={15} /> : <Download size={15} />}导出备份</button>
             </div>
             <div className="settings-action-row">
@@ -200,7 +217,7 @@ export default function Settings({ overview, refresh, bump, toast, focus = '', o
               <span className="sa-icon tone-blue"><Upload size={20} /></span>
               <div>
                 <strong>导入藏书（CSV）</strong>
-                <p>必须包含「书名」列；可选列：作者、作者国家、作者年代、作者生年、作者卒年、译者、ISBN、出版社、出版日期、页数、字数、定价数值、实付金额、购买渠道、装帧、丛书、系列序号、语言、分类、位置、标签、简介、备注、封面链接。已有相同 ISBN 的书会自动跳过。</p>
+                <p>必须包含「书名」列；可选列：作者、作者国家、作者年代、作者生年、作者卒年、译者、ISBN、出版社、出版日期、页数、字数、定价数值、实付金额、购买渠道、装帧、丛书、系列序号、语言、分类、风格、自定义分类、适读年龄下限/上限、自定义字段（按字段显示名命名列）、位置、标签、简介、备注、封面链接。已有相同 ISBN 的书会自动跳过。</p>
               </div>
               <div className="sa-actions-col">
                 <input ref={csvInputRef} type="file" accept=".csv,text/csv" hidden onChange={onCsvFile} />
@@ -246,7 +263,7 @@ export default function Settings({ overview, refresh, bump, toast, focus = '', o
           <SectionHead title="危险操作" subtitle="以下操作无法撤销，请谨慎使用" />
           <div className="settings-action-row">
             <span className="sa-icon tone-red"><AlertTriangle size={20} /></span>
-            <div><strong>清空全部数据</strong><p>删除所有藏书、读者、阅读记录、笔记与设置，应用回到初次打开时的状态。建议先导出完整备份。</p></div>
+            <div><strong>清空全部数据</strong><p>删除所有藏书、读者、阅读记录、笔记与设置，应用回到初次打开时的状态。操作前会自动留存保护快照，建议同时导出完整备份。</p></div>
             <button type="button" className="btn btn-danger-outline btn-sm" onClick={() => { setResetText(''); setConfirm({ type: 'reset' }); }} disabled={Boolean(busy)}><Trash2 size={15} />清空全部数据</button>
           </div>
         </section>
@@ -254,7 +271,7 @@ export default function Settings({ overview, refresh, bump, toast, focus = '', o
         <section className="panel settings-card about-card">
           <SectionHead title="关于家藏书架" subtitle="本地优先的家庭图书馆与阅读记录桌面应用" />
           <div className="about-grid">
-            <div><span>版本</span><strong>v{overview?.version || '1.2.0'}</strong></div>
+            <div><span>版本</span><strong>v{overview?.version || '1.3.0'}</strong></div>
             <div><span>技术栈</span><strong>Electron · React · Node.js · SQLite</strong></div>
             <div><span>开源许可</span><strong>AGPL-3.0</strong></div>
             <div><span>项目主页</span><a href="https://github.com/xudewu/family-library" target="_blank" rel="noreferrer">github.com/xudewu/family-library<ExternalLink size={13} /></a></div>
@@ -262,6 +279,13 @@ export default function Settings({ overview, refresh, bump, toast, focus = '', o
           <p className="settings-hint">产品设计参考了开源项目 <a href="https://github.com/dgahagan/shelf" target="_blank" rel="noreferrer">dgahagan/shelf</a> 的多来源元数据级联、封面管线与阅读日志模型，并重新实现为可安装的桌面应用。感谢所有让阅读变得更好的开源作者。</p>
         </section>
       </div>
+
+      <TaxonomyManager
+        open={taxonomyOpen}
+        onClose={() => setTaxonomyOpen(false)}
+        toast={toast}
+        onChanged={() => { bump?.(); }}
+      />
 
       <ConfirmModal
         open={Boolean(pendingRestore)}

@@ -11,9 +11,10 @@ const EMPTY_DRAFT = {
   isbn: '', title: '', subtitle: '', orig_title: '', authors: '', author_country: '', author_era: '',
   author_birth: '', author_death: '', translators: '', publisher: '', publish_place: '', published_date: '',
   pages: '', word_count: '', price: '', list_price: '', purchase_price: '', purchase_date: '', purchase_channel: '',
-  currency: 'CNY', binding: '', series: '', series_no: '', language: '', category: '', location: '', tags: '',
+  currency: 'CNY', binding: '', series: '', series_no: '', language: '', category: '', genre: '', location: '', tags: '',
   description: '', notes: '', cover_url: '', shelf_state: 'shelf', ownership: 'owned', copy_count: '1', age_min: '', age_max: '',
   source: 'manual', source_url: '', external_rating: '', external_rating_count: '', extra: {},
+  custom_category_ids: [], custom_fields: {},
 };
 
 const PROVIDER_LABEL = { neodb: 'NeoDB', google: 'Google Books', openlibrary: 'Open Library' };
@@ -38,6 +39,8 @@ function draftFromMeta(book, overrides = {}) {
     external_rating_count: book.external_rating_count == null ? '' : String(book.external_rating_count),
     tags: Array.isArray(book.tags) ? book.tags.join(', ') : (book.tags || ''),
     extra: book.extra || {},
+    custom_category_ids: Array.isArray(book.custom_category_ids) ? book.custom_category_ids : (book.custom_categories || []).map((c) => c.id),
+    custom_fields: book.custom_fields || {},
     ...overrides,
   };
 }
@@ -71,6 +74,7 @@ export default function MobileScan() {
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
   const [hintBusy, setHintBusy] = useState(false);
+  const [vocab, setVocab] = useState({ categories: CATEGORIES, genres: [], ageBands: [], customCategories: [], customFields: [] });
 
   const videoRef = useRef(null);
   const controlsRef = useRef(null);
@@ -147,6 +151,18 @@ export default function MobileScan() {
       .catch(() => { /* 配对页会显示错误 */ });
     return () => { alive = false; };
   }, [code, request]);
+
+  // 配对成功后加载系统词表与自定义分类/字段
+  useEffect(() => {
+    if (!code || stage === 'pair') return;
+    request('/taxonomy').then((d) => setVocab({
+      categories: d.categories?.length ? d.categories : CATEGORIES,
+      genres: d.genres || [],
+      ageBands: d.ageBands || [],
+      customCategories: d.customCategories || [],
+      customFields: d.customFields || [],
+    })).catch(() => { /* 保留默认词表 */ });
+  }, [code, stage, request]);
 
   const startCamera = useCallback(async (preferredId) => {
     setCameraError('');
@@ -260,6 +276,11 @@ export default function MobileScan() {
   };
 
   const setField = (k, v) => setDraft((d) => ({ ...d, [k]: v }));
+  const toggleCustomCategory = (id) => setDraft((d) => {
+    const ids = d.custom_category_ids || [];
+    return { ...d, custom_category_ids: ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id] };
+  });
+  const setCustomFieldValue = (name, value) => setDraft((d) => ({ ...d, custom_fields: { ...(d.custom_fields || {}), [name]: value } }));
 
   const inferAuthor = async () => {
     const name = draft.authors.trim();
@@ -319,6 +340,8 @@ export default function MobileScan() {
       external_rating_count: draft.external_rating_count === '' ? null : Number(draft.external_rating_count),
       source: draft.source || 'manual',
       extra: draft.extra || {},
+      custom_category_ids: draft.custom_category_ids || [],
+      custom_fields: draft.custom_fields || {},
     };
     if (coverData) payload.cover_data = coverData;
     try {
@@ -571,16 +594,57 @@ export default function MobileScan() {
                 {field('binding', '装帧', { placeholder: '平装 / 精装' })}
                 {field('language', '语言', { placeholder: '中文' })}
                 <label className="m-field">
-                  <span>分类</span>
+                  <span>细分类</span>
                   <input className="m-input" list="m-categories" value={draft.category} onChange={(e) => setField('category', e.target.value)} />
                 </label>
-                <datalist id="m-categories">{CATEGORIES.map((c) => <option key={c} value={c} />)}</datalist>
+                <label className="m-field">
+                  <span>风格 / 体裁</span>
+                  <input className="m-input" list="m-genres" value={draft.genre} onChange={(e) => setField('genre', e.target.value)} />
+                </label>
+                <datalist id="m-categories">{vocab.categories.map((c) => <option key={c} value={c} />)}</datalist>
+                <datalist id="m-genres">{vocab.genres.map((c) => <option key={c} value={c} />)}</datalist>
                 <label className="m-field m-span2">
                   <span>内容简介</span>
                   <textarea className="m-input m-textarea" rows="3" value={draft.description} onChange={(e) => setField('description', e.target.value)} />
                 </label>
               </div>
             </details>
+
+            {(vocab.customCategories.length > 0 || vocab.customFields.length > 0) && (
+              <details className="m-card m-group" open>
+                <summary><span>自定义分类与字段</span><small>按自家习惯归档</small></summary>
+                <div className="m-fields">
+                  {vocab.customCategories.length > 0 && (
+                    <div className="m-span2">
+                      <div className="m-sub-label">自定义分类（可多选）</div>
+                      <div className="m-chip-list">
+                        {vocab.customCategories.map((c) => {
+                          const on = (draft.custom_category_ids || []).includes(c.id);
+                          return (
+                            <button type="button" key={c.id} className={`m-chip ${on ? 'active' : ''}`} onClick={() => toggleCustomCategory(c.id)}>
+                              <i style={{ background: c.color || '#B4532A' }} />{c.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {vocab.customFields.map((f) => (
+                    <label className="m-field" key={f.id}>
+                      <span>{f.label || f.name}</span>
+                      {f.type === 'select' ? (
+                        <select className="m-input" value={(draft.custom_fields || {})[f.name] || ''} onChange={(e) => setCustomFieldValue(f.name, e.target.value)}>
+                          <option value="">未填写</option>
+                          {(f.options || []).map((o) => <option key={o} value={o}>{o}</option>)}
+                        </select>
+                      ) : (
+                        <input className="m-input" type={f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'} value={(draft.custom_fields || {})[f.name] || ''} onChange={(e) => setCustomFieldValue(f.name, e.target.value)} />
+                      )}
+                    </label>
+                  ))}
+                </div>
+              </details>
+            )}
 
             <details className="m-card m-group" open>
               <summary><span>作者与系列 · 深度档案</span><small>国家、年代、丛书</small></summary>

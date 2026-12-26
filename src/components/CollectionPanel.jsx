@@ -124,6 +124,34 @@ export default function CollectionPanel({ navigate, dataVersion }) {
         </div>
       </section>
 
+      <section className="panel chart-card">
+        <div className="card-head"><div><h3>多维分类分布</h3><p>按风格体裁、适读年龄与自定义分类分别看藏书构成，点选可回到藏书页筛选</p></div></div>
+        <div className="taxonomy-stats-grid">
+          <div className="taxonomy-stat-col">
+            <h4>风格 / 体裁</h4>
+            {(data.genres || []).slice(0, 8).map((g) => (
+              <button type="button" key={g.name} className="taxonomy-stat-row" onClick={() => navigate('books', { genre: g.name === '未标注' ? '' : g.name })}>
+                <span>{g.name}</span><em>{g.count} 本 · 读过 {g.read}</em>
+              </button>
+            ))}
+            {!(data.genres || []).length && <p className="muted-note">还没有标注风格</p>}
+          </div>
+          <div className="taxonomy-stat-col">
+            <h4>适读年龄</h4>
+            {(data.ageBands || []).slice(0, 8).map((a) => (
+              <div className="taxonomy-stat-row" key={a.name}><span>{a.name}</span><em>{a.count} 本 · 读过 {a.read}</em></div>
+            ))}
+          </div>
+          <div className="taxonomy-stat-col">
+            <h4>自定义分类</h4>
+            {(data.customCategories || []).slice(0, 10).map((c) => (
+              <div className="taxonomy-stat-row" key={c.id}><span><i style={{ background: c.color }} />{c.name}</span><em>{c.count} 本 · 读过 {c.read}</em></div>
+            ))}
+            {!(data.customCategories || []).length && <p className="muted-note">还没有使用自定义分类</p>}
+          </div>
+        </div>
+      </section>
+
       <section className="analytics-row cols-2-1">
         <div className="panel chart-card">
           <div className="card-head"><div><h3>书籍档案完整度</h3><p>填全出版日期、字数、购置信息，分析与盘点才会更准</p></div></div>

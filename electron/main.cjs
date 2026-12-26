@@ -12,6 +12,7 @@ let mainWindow = null;
 let httpServer = null;
 let serverInfo = null;
 let db = null;
+let createdApp = null;
 
 function dataDirectory() {
   if (process.env.FAMILY_SHELF_DATA) return path.resolve(process.env.FAMILY_SHELF_DATA);
@@ -21,6 +22,7 @@ function dataDirectory() {
 async function startServer() {
   const dataDir = dataDirectory();
   const created = createApp({ dataDir });
+  createdApp = created;
   db = created.db;
   await new Promise((resolve, reject) => {
     // 绑定 0.0.0.0 以便同一家庭 WiFi 下的手机扫码录入；受限环境回退本机回环
@@ -153,6 +155,7 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
+    try { createdApp?.app?.locals?.backupManager?.close(); } catch { /* ignore */ }
     try { if (httpServer) httpServer.close(); } catch { /* ignore */ }
     try { if (db) db.close(); } catch { /* ignore */ }
   });

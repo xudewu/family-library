@@ -316,9 +316,38 @@ async function googleSearch(fetchImpl, query, opts) {
 const SCALAR_FIELDS = [
   'title', 'subtitle', 'orig_title', 'authors', 'author_country', 'author_era', 'author_birth', 'author_death',
   'translators', 'publisher', 'publish_place', 'published_date',
-  'pages', 'price', 'binding', 'series', 'series_no', 'language', 'category', 'description', 'cover_url',
+  'pages', 'price', 'binding', 'series', 'series_no', 'language', 'category', 'genre', 'description', 'cover_url',
   'external_rating', 'external_rating_count', 'source_url',
 ];
+
+/** 根据分类、标签、标题与简介推断风格/体裁（可编辑建议，词表来自 taxonomy.GENRES）。 */
+function inferGenre(book) {
+  if (!book) return '';
+  const text = [book.category, book.genre, ...(Array.isArray(book.tags) ? book.tags : []), book.title, book.subtitle, String(book.description || '').slice(0, 600)]
+    .join(' ').toLowerCase();
+  const rules = [
+    ['绘本', /绘本|图画书|picture book|board book/i],
+    ['漫画图像小说', /漫画|图像小说|comic|graphic novel|manga/i],
+    ['童话', /童话|fairy tale/i],
+    ['寓言', /寓言|fable/i],
+    ['魔幻现实主义', /魔幻现实主义|magical realism/i],
+    ['写实主义', /写实主义|realism/i],
+    ['浪漫主义', /浪漫主义|romanticism/i],
+    ['现代主义', /现代主义|modernism/i],
+    ['古典主义', /古典主义|classicism/i],
+    ['杂文', /杂文/i],
+    ['随笔', /随笔|散文|essay/i],
+    ['日记书信', /日记|书信|diary|letters/i],
+    ['纪实非虚构', /纪实|非虚构|报告文学|传记|回忆录|non-?fiction|biography|memoir/i],
+    ['史诗', /史诗|epic/i],
+    ['科普说明', /科普|说明文|popular science/i],
+    ['工具书', /词典|字典|工具书|dictionary|encyclopedia/i],
+    ['教材', /教材|教辅|课本|textbook/i],
+    ['画册', /画册|摄影集|图鉴|album|photography/i],
+  ];
+  for (const [name, re] of rules) if (re.test(text)) return name;
+  return '';
+}
 
 /**
  * 常见作者的国籍与时代提示库。仅作为自动补全的「可编辑建议」，
@@ -529,6 +558,7 @@ async function lookupByISBN(rawIsbn, { fetchImpl = fetch, timeoutMs = 7500 } = {
   const book = mergeResults(settled.map((s) => s.value).filter(Boolean), order);
   if (book) {
     book.isbn = isbn;
+    if (!book.genre) book.genre = inferGenre(book);
     await enrichAuthorFields(book, { fetchImpl, timeoutMs });
   }
   return { found: Boolean(book), isbn, isbn10: norm.isbn10, book, providers };
@@ -642,4 +672,5 @@ module.exports = {
   mapLanguage,
   formatISBN,
   inferAuthorHints,
+  inferGenre,
 };

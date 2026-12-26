@@ -10,13 +10,18 @@ const {
 const { listPlans, computeStalledReadings, SHELF_STATE_LABEL } = require('./library-ext.cjs');
 const { registerExtendedRoutes } = require('./routes-ext.cjs');
 const { ensureMobileSettings, mobileAccessMiddleware, registerMobileRoutes } = require('./mobile.cjs');
+const {
+  taxonomyVocab, AGE_BANDS, listCustomCategories, listCustomFields, attachBookTaxonomies,
+  applyBookTaxonomies, validateCategoryBody, validateFieldBody, readBookTaxonomies,
+} = require('./taxonomy.cjs');
+const { createBackupManager } = require('./backup.cjs');
 const { normalizeISBN } = require('./isbn.cjs');
 const { lookupByISBN, searchBooks, downloadCover, formatISBN, inferAuthorHints } = require('./metadata.cjs');
 const { computeAnalytics } = require('./analytics.cjs');
 const { fallbackCover } = require('./covers.cjs');
 const { seedDemo } = require('./demo.cjs');
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 
 /* ----------------------------- 小工具 ----------------------------- */
 
@@ -113,7 +118,7 @@ function parseCSV(text) {
 const BOOK_FIELDS = [
   'isbn', 'title', 'subtitle', 'orig_title', 'authors', 'author_country', 'author_era', 'author_birth', 'author_death',
   'translators', 'publisher', 'publish_place', 'published_date', 'pages',
-  'price', 'binding', 'series', 'series_no', 'language', 'category', 'description', 'cover_file', 'cover_url', 'location', 'tags',
+  'price',   'binding', 'series', 'series_no', 'language', 'category', 'genre', 'description', 'cover_file', 'cover_url', 'location', 'tags',
   'source', 'source_url', 'external_rating', 'external_rating_count', 'notes', 'extra',
 ];
 
@@ -179,8 +184,19 @@ function buildBookDtos(db) {
     if (!byBook.has(r.book_id)) byBook.set(r.book_id, []);
     byBook.get(r.book_id).push(r);
   }
+  const catDefs = listCustomCategories(db);
+  const catMap = new Map(catDefs.map((c) => [c.id, c]));
+  const fieldDefs = listCustomFields(db);
+  const fieldMap = new Map(fieldDefs.map((f) => [f.id, f]));
+  const { cats: bookCats, vals: bookVals } = readBookTaxonomies(db);
   return books.map((row) => {
     const b = parseBookRow(row);
+    const catIds = bookCats.get(b.id) || [];
+    const fvals = {};
+    for (const [fid, v] of Object.entries(bookVals.get(b.id) || {})) {
+      const f = fieldMap.get(Number(fid));
+      if (f) fvals[f.name] = v;
+    }
     const brs = byBook.get(b.id) || [];
     const active = brs.filter((r) => r.status === 'reading' || r.status === 'paused');
     let readingCount = 0;
@@ -219,6 +235,9 @@ function buildBookDtos(db) {
     }
     return {
       ...b,
+      custom_categories: catIds.map((id) => catMap.get(id)).filter(Boolean),
+      custom_category_ids: catIds,
+      custom_fields: fvals,
       reading_count: readingCount,
       finished_count: finishedCount,
       session_count: sessionCount,
@@ -238,6 +257,9 @@ function listBooks(db, query = {}) {
   const shelfPool = allItems.filter((b) => b.shelf_state !== 'wishlist' && b.shelf_state !== 'archived');
   const facets = {
     categories: [...new Set(shelfPool.map((b) => b.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')),
+    genres: [...new Set(shelfPool.map((b) => b.genre).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')),
+    customCategories: listCustomCategories(db),
+    customFields: listCustomFields(db),
     locations: [...new Set(shelfPool.map((b) => b.location).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')),
     tags: [...new Set(shelfPool.flatMap((b) => b.tags))].sort((a, b) => a.localeCompare(b, 'zh')),
     publishers: [...new Set(allItems.map((b) => b.publisher).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')),
@@ -258,13 +280,35 @@ function listBooks(db, query = {}) {
   const q = str(query.query, 200).toLowerCase();
   if (q) {
     items = items.filter((b) => {
-      const hay = [b.title, b.subtitle, b.authors, b.translators, b.publisher, b.isbn, b.series, b.tags_text, b.category, b.description, b.location, b.purchase_channel]
+      const hay = [b.title, b.subtitle, b.authors, b.translators, b.publisher, b.isbn, b.series, b.tags_text, b.category, b.genre, b.description, b.location, b.purchase_channel,
+        ...(b.custom_categories || []).map((c) => c.name), ...Object.values(b.custom_fields || {})]
         .join(' ').toLowerCase();
       return hay.includes(q);
     });
   }
   if (query.status && query.status !== 'all') items = items.filter((b) => b.status === query.status);
   if (query.category) items = items.filter((b) => b.category === query.category);
+  if (query.genre) items = items.filter((b) => b.genre === query.genre);
+  if (query.ageBand) {
+    const band = AGE_BANDS.find((x) => x.key === query.ageBand);
+    if (band) {
+      if (band.key === 'all') items = items.filter((b) => (b.age_min == null && b.age_max == null) || ((b.age_min ?? 0) <= 0 && (b.age_max ?? 120) >= 120));
+      else items = items.filter((b) => {
+        const lo = b.age_min ?? 0;
+        const hi = b.age_max ?? 120;
+        return lo <= band.max && hi >= band.min;
+      });
+    }
+  }
+  if (query.customCategory) {
+    const catId = Number(query.customCategory);
+    items = items.filter((b) => (b.custom_category_ids || []).includes(catId) || (b.custom_categories || []).some((c) => c.name === query.customCategory));
+  }
+  if (query.customField && query.customFieldValue) {
+    const fname = str(query.customField, 40);
+    const fval = str(query.customFieldValue, 200).toLowerCase();
+    items = items.filter((b) => String((b.custom_fields || {})[fname] ?? '').toLowerCase().includes(fval));
+  }
   if (query.location) items = items.filter((b) => b.location === query.location);
   if (query.tag) items = items.filter((b) => b.tags.includes(query.tag));
   if (query.channel) items = items.filter((b) => b.purchase_channel === query.channel);
@@ -549,7 +593,7 @@ function bookPayloadFromBody(body, { partial = false } = {}) {
   if (has('subtitle')) out.subtitle = str(body.subtitle, 300);
   if (has('authors')) out.authors = Array.isArray(body.authors) ? body.authors.join(' / ') : str(body.authors, 500);
   if (has('translators')) out.translators = Array.isArray(body.translators) ? body.translators.join(' / ') : str(body.translators, 500);
-  for (const [key, max] of [['orig_title', 300], ['author_country', 120], ['author_era', 120], ['author_birth', 60], ['author_death', 60], ['publisher', 200], ['publish_place', 120], ['published_date', 60], ['price', 60], ['binding', 60], ['series', 200], ['series_no', 80], ['language', 60], ['category', 60], ['description', 12000], ['location', 120], ['source_url', 1000], ['purchase_channel', 120], ['currency', 8], ['notes', 4000]]) {
+  for (const [key, max] of [['orig_title', 300], ['author_country', 120], ['author_era', 120], ['author_birth', 60], ['author_death', 60], ['publisher', 200], ['publish_place', 120], ['published_date', 60], ['price', 60], ['binding', 60], ['series', 200], ['series_no', 80], ['language', 60], ['category', 60], ['genre', 80], ['description', 12000], ['location', 120], ['source_url', 1000], ['purchase_channel', 120], ['currency', 8], ['notes', 4000]]) {
     if (has(key)) out[key] = key === 'currency' ? (str(body[key], 8).toUpperCase() || 'CNY') : str(body[key], max);
   }
   if (has('pages')) {
@@ -628,7 +672,7 @@ const BOOK_INSERT_COLS = [
   'isbn', 'title', 'subtitle', 'orig_title', 'authors', 'author_country', 'author_era', 'author_birth', 'author_death',
   'translators', 'publisher', 'publish_place', 'published_date', 'pages',
   'word_count', 'price', 'list_price', 'purchase_price', 'purchase_date', 'purchase_channel', 'currency',
-  'binding', 'series', 'series_no', 'language', 'category', 'description', 'cover_file', 'cover_url', 'location', 'tags',
+  'binding', 'series', 'series_no', 'language', 'category', 'genre', 'description', 'cover_file', 'cover_url', 'location', 'tags',
   'shelf_state', 'ownership', 'copy_count', 'age_min', 'age_max',
   'source', 'source_url', 'external_rating', 'external_rating_count', 'notes', 'extra', 'created_at', 'updated_at',
 ];
@@ -639,7 +683,7 @@ function insertBook(db, fields) {
     isbn: null, title: '', subtitle: '', orig_title: '', authors: '', author_country: '', author_era: '', author_birth: '', author_death: '',
     translators: '', publisher: '', publish_place: '', published_date: '',
     pages: null, word_count: null, price: '', list_price: null, purchase_price: null, purchase_date: '', purchase_channel: '', currency: 'CNY',
-    binding: '', series: '', series_no: '', language: '', category: '', description: '', cover_file: '', cover_url: '',
+    binding: '', series: '', series_no: '', language: '', category: '', genre: '', description: '', cover_file: '', cover_url: '',
     location: '', tags: '', shelf_state: 'shelf', ownership: 'owned', copy_count: 1, age_min: null, age_max: null,
     source: 'manual', source_url: '', external_rating: null, external_rating_count: null, notes: '', extra: '{}',
     ...fields, created_at: fields.created_at || now, updated_at: now,
@@ -678,7 +722,10 @@ const CSV_ALIASES = {
   series: ['丛书', '系列', 'series'],
   series_no: ['系列序号', '丛书序号', '第几册', 'series_no'],
   language: ['语言', 'language'],
-  category: ['分类', '类别', 'category', 'genre', '类型'],
+  category: ['分类', '类别', 'category', '类型'],
+  genre: ['风格', '体裁', 'genre', 'style'],
+  age_min: ['适读年龄下限', '适龄下限', 'age_min'],
+  age_max: ['适读年龄上限', '适龄上限', 'age_max'],
   location: ['位置', '书架', '存放位置', 'location', 'shelf'],
   tags: ['标签', 'tags', 'tag'],
   description: ['简介', '描述', '内容简介', 'description', 'summary'],
@@ -710,6 +757,13 @@ function importBooksCsv(db, coversDir, csvText) {
     if (idx >= 0) index[field] = idx;
   }
   if (index.title == null) throw httpError(400, 'CSV 需要包含「书名」或 title 列');
+  // 动态列：自定义分类（列名「自定义分类」）与自定义字段（按字段显示名/标识匹配）
+  const customCatIdx = headers.findIndex((h) => normalizeHeader('自定义分类') === h);
+  const customFieldCols = listCustomFields(db).map((f) => ({
+    def: f,
+    idx: headers.findIndex((h) => h === normalizeHeader(f.label) || h === normalizeHeader(f.name)),
+  })).filter((x) => x.idx >= 0);
+  const customCatByName = new Map(listCustomCategories(db).map((c) => [c.name, c.id]));
   const result = { imported: 0, skipped: 0, failed: 0, errors: [], importedIds: [] };
   transaction(db, () => {
     for (let i = 1; i < rows.length; i += 1) {
@@ -755,6 +809,9 @@ function importBooksCsv(db, coversDir, csvText) {
           series_no: get('series_no'),
           language: get('language'),
           category: get('category'),
+          genre: get('genre'),
+          ...(get('age_min') !== '' ? { age_min: get('age_min') } : {}),
+          ...(get('age_max') !== '' ? { age_max: get('age_max') } : {}),
           location: get('location'),
           tags: get('tags'),
           description: get('description'),
@@ -775,6 +832,15 @@ function importBooksCsv(db, coversDir, csvText) {
         });
         if (isbn) fields.isbn = isbn;
         const newId = insertBook(db, fields);
+        const categoryIds = customCatIdx >= 0
+          ? (row[customCatIdx] || '').split(/[,，、;；]/).map((x) => customCatByName.get(x.trim())).filter(Boolean)
+          : [];
+        const fieldValues = {};
+        for (const col of customFieldCols) {
+          const v = str(row[col.idx], 2000);
+          if (v) fieldValues[col.def.name] = v;
+        }
+        applyBookTaxonomies(db, newId, { custom_category_ids: categoryIds, custom_fields: fieldValues });
         result.imported += 1;
         result.importedIds.push(newId);
       } catch (err) {
@@ -794,7 +860,7 @@ function exportBackup(db) {
   settings.family_name = getSetting(db, 'family_name', '我们的家');
   return {
     app: 'family-shelf',
-    version: 3,
+    version: 4,
     exportedAt: nowISO(),
     settings,
     readers: db.prepare('SELECT * FROM readers ORDER BY id').all(),
@@ -804,6 +870,10 @@ function exportBackup(db) {
     plans: db.prepare('SELECT * FROM reading_plans ORDER BY id').all(),
     milestones: db.prepare('SELECT * FROM milestones ORDER BY id').all(),
     reviews: db.prepare('SELECT * FROM reviews ORDER BY id').all(),
+    custom_categories: listCustomCategories(db),
+    book_categories: db.prepare('SELECT * FROM book_categories').all(),
+    custom_fields: listCustomFields(db),
+    book_field_values: db.prepare('SELECT * FROM book_field_values').all(),
   };
 }
 
@@ -818,8 +888,12 @@ function restoreBackup(db, payload) {
   const plans = Array.isArray(payload.plans) ? payload.plans : [];
   const milestones = Array.isArray(payload.milestones) ? payload.milestones : [];
   const reviews = Array.isArray(payload.reviews) ? payload.reviews : [];
+  const customCategories = Array.isArray(payload.custom_categories) ? payload.custom_categories : [];
+  const bookCategories = Array.isArray(payload.book_categories) ? payload.book_categories : [];
+  const customFields = Array.isArray(payload.custom_fields) ? payload.custom_fields : [];
+  const bookFieldValues = Array.isArray(payload.book_field_values) ? payload.book_field_values : [];
   transaction(db, () => {
-    db.exec('DELETE FROM milestones; DELETE FROM reading_plans; DELETE FROM reviews; DELETE FROM sessions; DELETE FROM readings; DELETE FROM books; DELETE FROM readers; DELETE FROM settings;');
+    db.exec('DELETE FROM book_categories; DELETE FROM book_field_values; DELETE FROM custom_categories; DELETE FROM custom_fields; DELETE FROM milestones; DELETE FROM reading_plans; DELETE FROM reviews; DELETE FROM sessions; DELETE FROM readings; DELETE FROM books; DELETE FROM readers; DELETE FROM settings;');
     const insReader = db.prepare('INSERT INTO readers(id, name, relation, color, emoji, birth_year, yearly_goal, is_demo, created_at) VALUES(?,?,?,?,?,?,?,?,?)');
     for (const r of readers) {
       insReader.run(Number(r.id), str(r.name, 80) || '读者', str(r.relation, 40), str(r.color, 20) || '#B4532A', str(r.emoji, 8), nullableInt(r.birth_year), nullableInt(r.yearly_goal) ?? 12, Number(r.is_demo) ? 1 : 0, r.created_at || nowISO());
@@ -836,7 +910,7 @@ function restoreBackup(db, payload) {
         price: str(b.price, 60), list_price: b.list_price != null ? Number(b.list_price) : parsePriceFromText(b.price),
         purchase_price: b.purchase_price != null && b.purchase_price !== '' ? Number(b.purchase_price) : null,
         purchase_date: isValidDateStr(b.purchase_date) ? b.purchase_date : '', purchase_channel: str(b.purchase_channel, 120), currency: str(b.currency, 8) || 'CNY',
-        binding: str(b.binding, 60), series: str(b.series, 200), series_no: str(b.series_no, 80), language: str(b.language, 60), category: str(b.category, 60), description: str(b.description, 12000),
+        binding: str(b.binding, 60), series: str(b.series, 200), series_no: str(b.series_no, 80), language: str(b.language, 60), category: str(b.category, 60), genre: str(b.genre, 80), description: str(b.description, 12000),
         cover_file: str(b.cover_file, 200), cover_url: str(b.cover_url, 1500), location: str(b.location, 120), tags: tagsToString(b.tags),
         shelf_state: ['shelf', 'wishlist', 'archived'].includes(b.shelf_state) ? b.shelf_state : 'shelf',
         ownership: ['owned', 'gift', 'borrowed', 'digital'].includes(b.ownership) ? b.ownership : 'owned',
@@ -881,12 +955,34 @@ function restoreBackup(db, payload) {
       const rid = rv.reader_id && validReaderIds.has(Number(rv.reader_id)) ? Number(rv.reader_id) : null;
       insReview.run(Number(rv.id), str(rv.period_type, 20) || 'monthly', rv.start_date, rv.end_date, rid, str(rv.summary, 20000), str(rv.highlights, 12000), str(rv.next_goal, 12000), rv.created_at || nowISO(), rv.updated_at || nowISO());
     }
+    const insCustomCat = db.prepare('INSERT INTO custom_categories(id, name, color, description, sort_order, created_at) VALUES(?,?,?,?,?,?)');
+    for (const c of customCategories) {
+      if (!str(c.name, 40)) continue;
+      insCustomCat.run(Number(c.id), str(c.name, 40), /^#[0-9a-fA-F]{6}$/.test(String(c.color)) ? String(c.color) : '#B4532A', str(c.description, 200), nullableInt(c.sort_order) || 0, c.created_at || nowISO());
+    }
+    const validCatIds = new Set(customCategories.map((c) => Number(c.id)));
+    const insBookCat = db.prepare('INSERT OR IGNORE INTO book_categories(book_id, category_id) VALUES(?,?)');
+    for (const bc of bookCategories) {
+      if (validBookIds.has(Number(bc.book_id)) && validCatIds.has(Number(bc.category_id))) insBookCat.run(Number(bc.book_id), Number(bc.category_id));
+    }
+    const insCustomField = db.prepare('INSERT INTO custom_fields(id, name, label, type, options, sort_order, created_at) VALUES(?,?,?,?,?,?,?)');
+    for (const f of customFields) {
+      const fname = str(f.name, 40);
+      if (!fname) continue;
+      const ftype = ['text', 'number', 'date', 'select'].includes(f.type) ? f.type : 'text';
+      insCustomField.run(Number(f.id), fname, str(f.label, 60) || fname, ftype, typeof f.options === 'string' ? f.options : JSON.stringify(Array.isArray(f.options) ? f.options : []), nullableInt(f.sort_order) || 0, f.created_at || nowISO());
+    }
+    const validFieldIds = new Set(customFields.map((f) => Number(f.id)));
+    const insFieldVal = db.prepare('INSERT INTO book_field_values(book_id, field_id, value) VALUES(?,?,?) ON CONFLICT(book_id,field_id) DO UPDATE SET value = excluded.value');
+    for (const fv of bookFieldValues) {
+      if (validBookIds.has(Number(fv.book_id)) && validFieldIds.has(Number(fv.field_id))) insFieldVal.run(Number(fv.book_id), Number(fv.field_id), str(fv.value, 2000));
+    }
     for (const [k, v] of Object.entries(payload.settings || {})) setSetting(db, k, v);
     setSetting(db, 'family_name', str(payload.settings?.family_name, 80) || '我们的家');
     setSetting(db, 'onboarded', readers.length ? '1' : '0');
     setSetting(db, 'demo_loaded', books.some((b) => b.source === 'demo') ? '1' : '0');
   });
-  return { readers: readers.length, books: books.length, readings: readings.length, sessions: sessions.length, plans: plans.length, milestones: milestones.length, reviews: reviews.length };
+  return { readers: readers.length, books: books.length, readings: readings.length, sessions: sessions.length, plans: plans.length, milestones: milestones.length, reviews: reviews.length, custom_categories: customCategories.length, custom_fields: customFields.length };
 }
 
 /* ----------------------------- 创建应用 ----------------------------- */
@@ -922,6 +1018,37 @@ function createApp(options = {}) {
       }
     });
   }
+
+  const backupManager = createBackupManager({
+    db,
+    dataDir,
+    makePayload: () => exportBackup(db),
+    restorePayload: (payload) => restoreBackup(db, payload),
+  });
+  app.locals.backupManager = backupManager;
+
+  // 所有写操作成功后触发及时自动备份；删除/清空/覆盖等高危操作前强制写保护快照
+  const DANGEROUS_ROUTES = [
+    { method: 'DELETE', re: /^\/books\/\d+$/, reason: '删除图书前保护快照' },
+    { method: 'DELETE', re: /^\/readers\/\d+$/, reason: '删除读者前保护快照' },
+    { method: 'POST', re: /^\/data\/reset$/, reason: '清空全部数据前保护快照' },
+    { method: 'POST', re: /^\/demo\/clear$/, reason: '清除演示数据前保护快照' },
+    { method: 'POST', re: /^\/import\/backup$/, reason: '导入备份覆盖前保护快照' },
+    { method: 'DELETE', re: /^\/custom-categories\/\d+$/, reason: '删除自定义分类前保护快照' },
+    { method: 'DELETE', re: /^\/custom-fields\/\d+$/, reason: '删除自定义字段前保护快照' },
+  ];
+  api.use((req, res, next) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+    const p = req.path || '';
+    const danger = DANGEROUS_ROUTES.find((d) => d.method === req.method && d.re.test(p));
+    if (danger) backupManager.beforeDangerous(danger.reason);
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 400) {
+        backupManager.onWrite(danger ? danger.reason : `${req.method} ${p}`);
+      }
+    });
+    next();
+  });
 
   /* ---------------------------- 基础信息 ---------------------------- */
 
@@ -1116,7 +1243,11 @@ function createApp(options = {}) {
     if (!fields.title) throw httpError(400, '书名不能为空');
     if (fields.age_min != null && fields.age_max != null && fields.age_min > fields.age_max) throw httpError(400, '适读年龄下限不能大于上限');
     await prepareCover(fields, body, coversDir, 'cover');
-    const id = insertBook(db, fields);
+    const id = transaction(db, () => {
+      const newId = insertBook(db, fields);
+      applyBookTaxonomies(db, newId, body);
+      return newId;
+    });
     const item = buildBookDtos(db).find((b) => b.id === id);
     res.status(201).json({ item });
   });
@@ -1148,7 +1279,10 @@ function createApp(options = {}) {
     fields.updated_at = nowISO();
     const keys = Object.keys(fields);
     try {
-      db.prepare(`UPDATE books SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => fields[k]), id);
+      transaction(db, () => {
+        if (keys.length) db.prepare(`UPDATE books SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => fields[k]), id);
+        applyBookTaxonomies(db, id, body);
+      });
     } catch (err) {
       if (/UNIQUE constraint failed: books\.isbn/i.test(String(err.message))) throw httpError(409, '这个 ISBN 已被另一本书使用', 'DUPLICATE_ISBN');
       throw err;
@@ -1201,6 +1335,7 @@ function createApp(options = {}) {
       series_no: m.series_no || existing.series_no,
       language: m.language || existing.language,
       category: m.category || existing.category,
+      genre: m.genre || existing.genre,
       description: m.description && m.description.length >= 20 ? m.description : (existing.description || m.description),
       source: m.source || existing.source,
       source_url: m.source_url || existing.source_url,
@@ -1599,6 +1734,133 @@ function createApp(options = {}) {
     res.json(result);
   });
 
+  /* --------------------------- 分类体系与自定义字段 --------------------------- */
+
+  api.get('/taxonomy', (req, res) => {
+    res.json({
+      ...taxonomyVocab(),
+      customCategories: listCustomCategories(db),
+      customFields: listCustomFields(db),
+    });
+  });
+
+  api.get('/custom-categories', (req, res) => {
+    res.json({ items: listCustomCategories(db) });
+  });
+
+  api.post('/custom-categories', (req, res) => {
+    const data = validateCategoryBody(req.body || {});
+    try {
+      const r = db.prepare('INSERT INTO custom_categories(name, color, description, sort_order, created_at) VALUES(?,?,?,?,?)')
+        .run(data.name, data.color, data.description, data.sort_order, nowISO());
+      res.status(201).json({ item: listCustomCategories(db).find((c) => c.id === Number(r.lastInsertRowid)) });
+    } catch (err) {
+      if (/UNIQUE constraint failed/i.test(String(err.message))) throw httpError(409, '已有同名自定义分类');
+      throw err;
+    }
+  });
+
+  api.put('/custom-categories/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM custom_categories WHERE id = ?').get(id);
+    if (!existing) throw httpError(404, '自定义分类不存在');
+    const data = validateCategoryBody(req.body || {}, existing);
+    try {
+      db.prepare('UPDATE custom_categories SET name = ?, color = ?, description = ?, sort_order = ? WHERE id = ?')
+        .run(data.name, data.color, data.description, data.sort_order, id);
+      res.json({ item: listCustomCategories(db).find((c) => c.id === id) });
+    } catch (err) {
+      if (/UNIQUE constraint failed/i.test(String(err.message))) throw httpError(409, '已有同名自定义分类');
+      throw err;
+    }
+  });
+
+  api.delete('/custom-categories/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM custom_categories WHERE id = ?').get(id);
+    if (!existing) throw httpError(404, '自定义分类不存在');
+    db.prepare('DELETE FROM custom_categories WHERE id = ?').run(id);
+    res.json({ ok: true });
+  });
+
+  api.get('/custom-fields', (req, res) => {
+    res.json({ items: listCustomFields(db) });
+  });
+
+  api.post('/custom-fields', (req, res) => {
+    const data = validateFieldBody(req.body || {});
+    try {
+      const r = db.prepare('INSERT INTO custom_fields(name, label, type, options, sort_order, created_at) VALUES(?,?,?,?,?,?)')
+        .run(data.name, data.label, data.type, data.options, data.sort_order, nowISO());
+      res.status(201).json({ item: listCustomFields(db).find((f) => f.id === Number(r.lastInsertRowid)) });
+    } catch (err) {
+      if (/UNIQUE constraint failed/i.test(String(err.message))) throw httpError(409, '已有同名自定义字段');
+      throw err;
+    }
+  });
+
+  api.put('/custom-fields/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM custom_fields WHERE id = ?').get(id);
+    if (!existing) throw httpError(404, '自定义字段不存在');
+    const data = validateFieldBody(req.body || {}, existing);
+    try {
+      db.prepare('UPDATE custom_fields SET name = ?, label = ?, type = ?, options = ?, sort_order = ? WHERE id = ?')
+        .run(data.name, data.label, data.type, data.options, data.sort_order, id);
+      res.json({ item: listCustomFields(db).find((f) => f.id === id) });
+    } catch (err) {
+      if (/UNIQUE constraint failed/i.test(String(err.message))) throw httpError(409, '已有同名自定义字段');
+      throw err;
+    }
+  });
+
+  api.delete('/custom-fields/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM custom_fields WHERE id = ?').get(id);
+    if (!existing) throw httpError(404, '自定义字段不存在');
+    db.prepare('DELETE FROM custom_fields WHERE id = ?').run(id);
+    res.json({ ok: true });
+  });
+
+  /* --------------------------- 自动备份与数据安全 --------------------------- */
+
+  api.get('/backups', (req, res) => {
+    res.json(backupManager.status());
+  });
+
+  api.put('/backups/settings', (req, res) => {
+    const body = req.body || {};
+    if (Object.prototype.hasOwnProperty.call(body, 'enabled')) setSetting(db, 'auto_backup_enabled', body.enabled ? '1' : '0');
+    if (Object.prototype.hasOwnProperty.call(body, 'keep')) {
+      const n = Number(body.keep);
+      if (!Number.isInteger(n) || n < 1 || n > 200) throw httpError(400, '自动备份保留份数应为 1–200 的整数');
+      setSetting(db, 'auto_backup_keep', String(n));
+    }
+    res.json(backupManager.status());
+  });
+
+  api.post('/backups/run', (req, res) => {
+    const kind = ['auto', 'manual', 'before'].includes(req.body?.kind) ? req.body.kind : 'manual';
+    const result = backupManager.runBackup(kind, str(req.body?.reason, 120) || '手动备份');
+    res.json({ ok: true, ...result });
+  });
+
+  api.post('/backups/:name/restore', (req, res) => {
+    const result = backupManager.restore(req.params.name);
+    res.json({ ok: true, ...result });
+  });
+
+  api.delete('/backups/:name', (req, res) => {
+    if (!backupManager.remove(req.params.name)) throw httpError(404, '备份文件不存在');
+    res.json({ ok: true });
+  });
+
+  api.get('/backups/:name/download', (req, res) => {
+    const full = backupManager.getPath(req.params.name);
+    if (!full || !fs.existsSync(full)) throw httpError(404, '备份文件不存在');
+    res.download(full, path.basename(full));
+  });
+
   /* --------------------------- 导入导出 --------------------------- */
 
   api.get('/export/backup', (req, res) => {
@@ -1616,14 +1878,16 @@ function createApp(options = {}) {
 
   api.get('/export/books.csv', (req, res) => {
     const books = buildBookDtos(db);
-    const header = ['书名', '副标题', '原著名', '作者', '作者国家', '作者年代', '作者生年', '作者卒年', '译者', 'ISBN', '出版社', '出版日期', '页数', '价格', '装帧', '丛书', '系列序号', '语言', '分类', '位置', '标签', '简介', '备注', '阅读次数', '读完次数', '累计阅读分钟', '评分', '来源', '添加时间',
-      '字数', '定价数值', '实付金额', '购买日期', '购买渠道', '币种', '复本数', '书架状态', '产权来源', '适读年龄下限', '适读年龄上限'];
+    const fieldDefs = listCustomFields(db);
+    const header = ['书名', '副标题', '原著名', '作者', '作者国家', '作者年代', '作者生年', '作者卒年', '译者', 'ISBN', '出版社', '出版日期', '页数', '价格', '装帧', '丛书', '系列序号', '语言', '分类', '风格', '自定义分类', '位置', '标签', '简介', '备注', '阅读次数', '读完次数', '累计阅读分钟', '评分', '来源', '添加时间',
+      '字数', '定价数值', '实付金额', '购买日期', '购买渠道', '币种', '复本数', '书架状态', '产权来源', '适读年龄下限', '适读年龄上限', ...fieldDefs.map((f) => f.label)];
     const rows = [header, ...books.map((b) => [
       b.title, b.subtitle, b.orig_title || '', b.authors, b.author_country || '', b.author_era || '', b.author_birth || '', b.author_death || '', b.translators, b.isbn || '', b.publisher, b.published_date, b.pages ?? '', b.price, b.binding,
-      b.series || '', b.series_no || '', b.language, b.category, b.location, b.tags.join('、'), b.description, b.notes || '', b.reading_count, b.finished_count, b.total_minutes,
+      b.series || '', b.series_no || '', b.language, b.category, b.genre || '', (b.custom_categories || []).map((c) => c.name).join('、'), b.location, b.tags.join('、'), b.description, b.notes || '', b.reading_count, b.finished_count, b.total_minutes,
       b.external_rating ?? '', b.source, b.created_at,
       b.word_count ?? '', b.list_price ?? '', b.purchase_price ?? '', b.purchase_date || '', b.purchase_channel || '', b.currency || 'CNY',
       b.copy_count || 1, SHELF_STATE_LABEL[b.shelf_state] || b.shelf_state, b.ownership || 'owned', b.age_min ?? '', b.age_max ?? '',
+      ...fieldDefs.map((f) => (b.custom_fields || {})[f.name] ?? ''),
     ])];
     sendCsv(res, `family-shelf-books-${todayStr()}.csv`, toCsv(rows));
   });

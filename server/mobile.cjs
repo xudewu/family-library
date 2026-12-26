@@ -75,6 +75,9 @@ const MOBILE_ALLOWLIST = [
   { method: 'GET', re: /^\/metadata\/isbn\/[^/]+$/ },
   { method: 'GET', re: /^\/metadata\/search$/ },
   { method: 'GET', re: /^\/metadata\/author-hint$/ },
+  { method: 'GET', re: /^\/taxonomy$/ },
+  { method: 'GET', re: /^\/custom-categories$/ },
+  { method: 'GET', re: /^\/custom-fields$/ },
   { method: 'POST', re: /^\/mobile\/pair$/ },
   { method: 'GET', re: /^\/mobile\/ping$/ },
 ];

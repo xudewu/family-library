@@ -78,7 +78,7 @@ test('手机扫码查重、深度书目字段与作者国家/年代补全', asyn
   assert.match(csv.data, /系列序号/);
   assert.match(csv.data, /To Live/);
   const backup = await s.get('/api/export/backup', LOCAL_HDR);
-  assert.equal(backup.data.version, 3);
+  assert.equal(backup.data.version, 4);
   assert.equal(backup.data.books[0].author_country, '中国');
   await s.post('/api/data/reset', { confirm: 'RESET' }, LOCAL_HDR);
   await s.post('/api/import/backup', { data: backup.data }, LOCAL_HDR);

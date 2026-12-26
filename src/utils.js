@@ -76,6 +76,8 @@ export const MODE_LABEL = { solo: '自主阅读', together: '亲子共读', audi
 export const PURCHASE_CHANNELS = ['京东', '当当网', '淘宝/天猫', '拼多多', '多抓鱼', '孔夫子旧书网', '线下书店', '图书馆/借阅', '亲友赠送', '海外网站', '其他'];
 export const MILESTONE_CATEGORY_LABEL = { first: '第一次突破', habit: '习惯养成', independent: '独立阅读', writing: '笔记与表达', award: '收获与认可', custom: '特别时刻' };
 export const PACE_LABEL = { overdue: '已逾期', behind: '进度落后', upcoming: '尚未开始', on_track: '节奏正常', queue: '排队中', steady: '进行中', done: '已达成', paused: '已暂停', cancelled: '已取消' };
+export const FIELD_TYPE_LABEL = { text: '单行文本', number: '数字', date: '日期', select: '下拉选项' };
+export const BACKUP_KIND_LABEL = { auto: '自动备份', before: '保护快照', manual: '手动备份' };
 
 export function formatWordCount(w) {
   const n = Number(w) || 0;

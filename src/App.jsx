@@ -145,7 +145,7 @@ export default function App() {
         {route.name === 'books' && (
           <Books
             readers={readers} navigate={navigate} onAdd={openAdd} initialQuery={route.q || ''}
-            initialMissing={route.missing || ''} initialShelfState={route.shelfState || 'owned'} dataVersion={dataVersion}
+            initialMissing={route.missing || ''} initialShelfState={route.shelfState || 'owned'} initialGenre={route.genre || ''} dataVersion={dataVersion}
           />
         )}
         {route.name === 'book' && (

@@ -45,7 +45,11 @@ async function startTestServer({ fetchImpl, demo = false, isLoopbackFn, customRe
     del: (p, h) => request('DELETE', p, undefined, h),
     close: () => new Promise((resolve) => {
       server.closeAllConnections?.();
-      server.close(() => { try { db.close(); } catch { /* ignore */ } resolve(); });
+      server.close(() => {
+        try { app.locals.backupManager?.close(); } catch { /* ignore */ }
+        try { db.close(); } catch { /* ignore */ }
+        resolve();
+      });
     }),
   };
 }

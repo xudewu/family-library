@@ -348,6 +348,47 @@ function computeCollectionStats(db) {
   }
   const categories = [...catMap.values()].map((c) => ({ ...c, unread: c.total - c.read, read_percent: pct(c.read, c.total) })).sort((a, b) => b.total - a.total);
 
+  // v4 多维分类统计：风格 / 适龄分档 / 自定义分类
+  const genreMap = new Map();
+  const ageBandMap = new Map();
+  const ageBandLabel = (b) => {
+    if (b.age_min == null && b.age_max == null) return '未标注';
+    const lo = b.age_min ?? 0;
+    const hi = b.age_max ?? 120;
+    if (hi <= 3) return '0–3 岁';
+    if (hi <= 6) return '3–6 岁';
+    if (hi <= 9) return '6–9 岁';
+    if (hi <= 12) return '9–12 岁';
+    if (hi <= 15) return '12–15 岁';
+    if (hi <= 18) return '15–18 岁';
+    if (lo >= 18) return '18 岁以上';
+    return '全年龄';
+  };
+  for (const b of ownedItems) {
+    const gk = (b.genre || '').trim() || '未标注';
+    if (!genreMap.has(gk)) genreMap.set(gk, { name: gk, count: 0, read: 0 });
+    const g = genreMap.get(gk);
+    g.count += 1;
+    if (b.reading_count > 0) g.read += 1;
+    const ak = ageBandLabel(b);
+    if (!ageBandMap.has(ak)) ageBandMap.set(ak, { name: ak, count: 0, read: 0 });
+    const a = ageBandMap.get(ak);
+    a.count += 1;
+    if (b.reading_count > 0) a.read += 1;
+  }
+  const genres = [...genreMap.values()].map((g) => ({ ...g, share: pct(g.count, ownedCount) })).sort((a, b) => b.count - a.count);
+  const ageBands = [...ageBandMap.values()].map((a) => ({ ...a, share: pct(a.count, ownedCount) })).sort((a, b) => b.count - a.count);
+  const customCatDefs = db.prepare('SELECT * FROM custom_categories ORDER BY sort_order, id').all();
+  const linksByBook = new Map();
+  for (const l of db.prepare('SELECT book_id, category_id FROM book_categories').all()) {
+    if (!linksByBook.has(l.book_id)) linksByBook.set(l.book_id, []);
+    linksByBook.get(l.book_id).push(l.category_id);
+  }
+  const customCategories = customCatDefs.map((c) => {
+    const books = ownedItems.filter((b) => (linksByBook.get(b.id) || []).includes(c.id));
+    return { id: c.id, name: c.name, color: c.color, count: books.length, read: books.filter((b) => b.reading_count > 0).length, share: pct(books.length, ownedCount) };
+  }).filter((c) => c.count > 0).sort((a, b) => b.count - a.count);
+
   const locMap = new Map();
   for (const b of ownedItems) {
     const k = (b.location || '').trim() || '未设置位置';
@@ -406,6 +447,9 @@ function computeCollectionStats(db) {
     channels,
     decades,
     categories,
+    genres,
+    ageBands,
+    customCategories,
     locations,
     completeness,
     ageFit,

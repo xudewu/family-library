@@ -167,6 +167,8 @@ export default function BookDetail({ bookId, readers, navigate, bump, toast, dat
     ['丛书', book.series || '—'],
     ['系列序号', book.series_no || '—'],
     ['语言', book.language || '—'],
+    ['风格 / 体裁', book.genre || '—'],
+    ['适读年龄', book.age_min != null || book.age_max != null ? `${book.age_min ?? '不限'} – ${book.age_max ?? '不限'} 岁` : '未标注'],
     ['ISBN', book.isbn_formatted || '—'],
     ['馆藏位置', book.location || '未设置'],
     ['信息来源', sourceLabel(book.source)],
@@ -192,6 +194,8 @@ export default function BookDetail({ bookId, readers, navigate, bump, toast, dat
         <div className="detail-main">
           <div className="detail-badges">
             <span className="mini-tag strong">{book.category || '未分类'}</span>
+            {book.genre && <span className="mini-tag soft">{book.genre}</span>}
+            {(book.custom_categories || []).map((c) => <span key={c.id} className="mini-tag" style={{ borderColor: c.color, color: c.color }}>{c.name}</span>)}
             <StatusBadge status={book.status} />
             <Tag tone="muted">{sourceLabel(book.source)}</Tag>
             {book.shelf_state && book.shelf_state !== 'shelf' && <Tag tone="gold">{SHELF_STATE_LABEL[book.shelf_state] || book.shelf_state}</Tag>}
@@ -219,6 +223,11 @@ export default function BookDetail({ bookId, readers, navigate, bump, toast, dat
             )}
           </div>
           <p className={`detail-desc ${book.description ? '' : 'muted'}`}>{book.description || '这本书还没有内容简介。可以点击「编辑图书」补充，或「更新元数据」再查一次。'}</p>
+          {Object.keys(book.custom_fields || {}).length > 0 && (
+            <div className="detail-custom-fields">
+              {Object.entries(book.custom_fields).map(([k, v]) => <span key={k} className="tag-chip soft">{k}：{v}</span>)}
+            </div>
+          )}
           {book.notes && <p className="detail-private-note"><strong>私人备注</strong>{book.notes}</p>}
           {(book.tags.length > 0 || extraTags.length > 0) && (
             <div className="detail-tags">
@@ -405,7 +414,7 @@ export default function BookDetail({ bookId, readers, navigate, bump, toast, dat
         onClose={() => setDeleteOpen(false)}
         onConfirm={removeBook}
         title={`删除《${book.title}》？`}
-        message={`这本书以及它的 ${book.reading_count} 次阅读记录、${book.session_count} 次阅读场次和所有笔记都会被一并删除，且无法恢复。`}
+        message={`这本书以及它的 ${book.reading_count} 次阅读记录、${book.session_count} 次阅读场次和所有笔记都会被一并删除。删除前系统会自动留存一份保护快照，可在「设置 → 及时自动备份」中找回。`}
         confirmLabel="删除这本书"
         danger
         busy={deleting}

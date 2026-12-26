@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS books (
   copy_count INTEGER NOT NULL DEFAULT 1,
   age_min INTEGER,
   age_max INTEGER,
+  genre TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT 'manual',
   source_url TEXT NOT NULL DEFAULT '',
   external_rating REAL,
@@ -150,6 +151,38 @@ CREATE TABLE IF NOT EXISTS reviews (
   next_goal TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS custom_categories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  color TEXT NOT NULL DEFAULT '#B4532A',
+  description TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS book_categories (
+  book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  category_id INTEGER NOT NULL REFERENCES custom_categories(id) ON DELETE CASCADE,
+  PRIMARY KEY (book_id, category_id)
+);
+
+CREATE TABLE IF NOT EXISTS custom_fields (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'text' CHECK (type IN ('text', 'number', 'date', 'select')),
+  options TEXT NOT NULL DEFAULT '[]',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS book_field_values (
+  book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  field_id INTEGER NOT NULL REFERENCES custom_fields(id) ON DELETE CASCADE,
+  value TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (book_id, field_id)
 );
 `;
 
@@ -246,6 +279,8 @@ function runMigrations(db) {
     ['author_death', "author_death TEXT NOT NULL DEFAULT ''"],
     ['series_no', "series_no TEXT NOT NULL DEFAULT ''"],
     ['notes', "notes TEXT NOT NULL DEFAULT ''"],
+    // v4 多维分类字段
+    ['genre', "genre TEXT NOT NULL DEFAULT ''"],
   ];
   for (const [name, ddl] of bookCols) ensureColumn(db, 'books', name, ddl);
 
@@ -303,8 +338,11 @@ function runMigrations(db) {
     CREATE INDEX IF NOT EXISTS idx_plans_book ON reading_plans(book_id);
     CREATE INDEX IF NOT EXISTS idx_milestones_reader ON milestones(reader_id, date);
     CREATE INDEX IF NOT EXISTS idx_reviews_range ON reviews(start_date, end_date);
+    CREATE INDEX IF NOT EXISTS idx_books_genre ON books(genre);
+    CREATE INDEX IF NOT EXISTS idx_book_categories_category ON book_categories(category_id);
+    CREATE INDEX IF NOT EXISTS idx_book_field_values_field ON book_field_values(field_id);
   `);
-  db.exec('PRAGMA user_version = 3');
+  db.exec('PRAGMA user_version = 4');
 }
 
 function openDatabase(dataDir) {

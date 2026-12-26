@@ -19,11 +19,16 @@ const SHELF_TABS = [
   { key: 'all', label: '全部书目', countKey: null },
 ];
 
-export default function Books({ readers, navigate, onAdd, initialQuery = '', initialMissing = '', initialShelfState = 'owned', dataVersion }) {
+export default function Books({ readers, navigate, onAdd, initialQuery = '', initialMissing = '', initialShelfState = 'owned', initialGenre = '', dataVersion }) {
   const [query, setQuery] = useState(initialQuery);
   const [shelfTab, setShelfTab] = useState(initialShelfState || 'owned');
   const [status, setStatus] = useState('all');
   const [category, setCategory] = useState('');
+  const [genre, setGenre] = useState(initialGenre || '');
+  const [ageBand, setAgeBand] = useState('');
+  const [customCategory, setCustomCategory] = useState('');
+  const [customField, setCustomField] = useState('');
+  const [customFieldValue, setCustomFieldValue] = useState('');
   const [readerId, setReaderId] = useState('');
   const [channel, setChannel] = useState('');
   const [missing, setMissing] = useState(initialMissing || '');
@@ -36,24 +41,27 @@ export default function Books({ readers, navigate, onAdd, initialQuery = '', ini
   useEffect(() => { setQuery(initialQuery || ''); }, [initialQuery]);
   useEffect(() => { if (initialMissing) setMissing(initialMissing); }, [initialMissing]);
   useEffect(() => { if (initialShelfState) setShelfTab(initialShelfState); }, [initialShelfState]);
+  useEffect(() => { if (initialGenre !== undefined) setGenre(initialGenre || ''); }, [initialGenre]);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     const t = setTimeout(() => {
-      api(`/books${qs({ query: query.trim(), shelfState: shelfTab, status, category, readerId, channel, missing, sort })}`)
+      api(`/books${qs({ query: query.trim(), shelfState: shelfTab, status, category, genre, ageBand, customCategory, customField, customFieldValue, readerId, channel, missing, sort })}`)
         .then((res) => { if (alive) { setData(res); setError(''); } })
         .catch((err) => { if (alive) setError(err.message); })
         .finally(() => { if (alive) setLoading(false); });
     }, 180);
     return () => { alive = false; clearTimeout(t); };
-  }, [query, shelfTab, status, category, readerId, channel, missing, sort, dataVersion]);
+  }, [query, shelfTab, status, category, genre, ageBand, customCategory, customField, customFieldValue, readerId, channel, missing, sort, dataVersion]);
 
   const items = data?.items || [];
-  const facets = data?.facets || { categories: [], locations: [], tags: [], channels: [], shelfCounts: {} };
+  const facets = data?.facets || { categories: [], genres: [], customCategories: [], customFields: [], locations: [], tags: [], channels: [], shelfCounts: {} };
   const sc = facets.shelfCounts || {};
-  const hasFilter = query.trim() || status !== 'all' || category || readerId || channel || missing || shelfTab !== 'owned';
-  const clearFilters = () => { setQuery(''); setStatus('all'); setCategory(''); setReaderId(''); setChannel(''); setMissing(''); setShelfTab('owned'); };
+  const [taxonomy, setTaxonomy] = useState({ ageBands: [] });
+  useEffect(() => { api('/taxonomy').then(setTaxonomy).catch(() => {}); }, []);
+  const hasFilter = query.trim() || status !== 'all' || category || genre || ageBand || customCategory || customField || readerId || channel || missing || shelfTab !== 'owned';
+  const clearFilters = () => { setQuery(''); setStatus('all'); setCategory(''); setGenre(''); setAgeBand(''); setCustomCategory(''); setCustomField(''); setCustomFieldValue(''); setReaderId(''); setChannel(''); setMissing(''); setShelfTab('owned'); };
 
   return (
     <div className="page">
@@ -90,10 +98,31 @@ export default function Books({ readers, navigate, onAdd, initialQuery = '', ini
           ))}
         </div>
         <div className="filter-selects wrap-selects">
-          <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="按分类筛选">
+          <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="按细分类筛选">
             <option value="">全部分类</option>
             {facets.categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
+          <select value={genre} onChange={(e) => setGenre(e.target.value)} aria-label="按风格体裁筛选">
+            <option value="">全部风格</option>
+            {(facets.genres || []).map((g) => <option key={g} value={g}>{g}</option>)}
+          </select>
+          <select value={ageBand} onChange={(e) => setAgeBand(e.target.value)} aria-label="按适读年龄筛选">
+            <option value="">全部适龄</option>
+            {(taxonomy.ageBands || []).map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
+          </select>
+          <select value={customCategory} onChange={(e) => setCustomCategory(e.target.value)} aria-label="按自定义分类筛选">
+            <option value="">全部自定义分类</option>
+            {(facets.customCategories || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          {(facets.customFields || []).length > 0 && (
+            <div className="custom-field-filter">
+              <select value={customField} onChange={(e) => { setCustomField(e.target.value); setCustomFieldValue(''); }} aria-label="按自定义字段筛选">
+                <option value="">自定义字段…</option>
+                {(facets.customFields || []).map((f) => <option key={f.id} value={f.name}>{f.label || f.name}</option>)}
+              </select>
+              {customField && <input className="input" value={customFieldValue} onChange={(e) => setCustomFieldValue(e.target.value)} placeholder="筛选值" />}
+            </div>
+          )}
           <select value={readerId} onChange={(e) => setReaderId(e.target.value)} aria-label="按读者筛选">
             <option value="">全部读者</option>
             {readers.map((r) => <option key={r.id} value={r.id}>{r.name} 读过的</option>)}
@@ -170,7 +199,9 @@ export default function Books({ readers, navigate, onAdd, initialQuery = '', ini
                   {b.word_count ? <em> · {formatWordCount(b.word_count)}</em> : null}
                 </div>
                 <div className="book-card-meta">
-                  <span className="mini-tag">{b.status !== 'unread' && b.status !== 'reading' ? (b.status === 'paused' ? '暂停中' : b.status === 'finished' ? '读完过' : '') : (b.category || '未分类')}</span>
+                  <span className="mini-tag">{b.category || '未分类'}</span>
+                  {b.genre && <span className="mini-tag soft">{b.genre}</span>}
+                  {(b.custom_categories || []).slice(0, 2).map((c) => <span key={c.id} className="mini-tag" style={{ borderColor: c.color, color: c.color }}>{c.name}</span>)}
                   {b.total_minutes > 0 && <span className="mini-muted">{formatMinutes(b.total_minutes)}</span>}
                   <span className="book-card-avatars">
                     {(b.active_readers.length ? b.active_readers : b.readers).slice(0, 3).map((r) => <Avatar key={r.id} reader={r} size={22} />)}

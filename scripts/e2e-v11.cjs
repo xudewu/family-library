@@ -311,7 +311,7 @@ async function nav(page, label) {
     // 11. 首页停滞/计划联动与 v1.1 版本号
     await nav(page, '设置与数据');
     const settingsText = await page.locator('.settings-grid').innerText();
-    assert.match(settingsText, /v1\.2\.0/);
+    assert.match(settingsText, /v1\.3\.0/);
     await shot(page, '14-settings');
 
     assert.deepEqual(errors, [], `端到端运行期间不应有页面错误：${errors.join('; ')}`);

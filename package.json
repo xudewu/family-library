@@ -1,7 +1,7 @@
 {
   "name": "family-shelf",
   "productName": "家藏书架",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "家藏书架 — 为家庭打造的本地优先图书馆与阅读记录桌面应用",
   "main": "electron/main.cjs",
   "author": "xudewu",
@@ -17,6 +17,7 @@
     "test:e2e": "node scripts/e2e.cjs",
     "test:e2e:v11": "node scripts/e2e-v11.cjs",
     "test:e2e:mobile": "node scripts/e2e-mobile.cjs",
+    "test:e2e:v13": "node scripts/e2e-v13.cjs",
     "icons": "node scripts/make-icons.cjs",
     "dist": "npm run build:web && electron-builder --win nsis --x64",
     "pack": "npm run build:web && electron-builder --dir"
