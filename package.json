@@ -1,0 +1,99 @@
+{
+  "name": "family-shelf",
+  "productName": "家藏书架",
+  "version": "1.1.0",
+  "description": "家藏书架 — 为家庭打造的本地优先图书馆与阅读记录桌面应用",
+  "main": "electron/main.cjs",
+  "author": "xudewu",
+  "license": "AGPL-3.0-or-later",
+  "private": true,
+  "scripts": {
+    "dev:server": "node server/standalone.cjs",
+    "dev:web": "vite",
+    "dev": "concurrently -k \"npm:dev:server\" \"npm:dev:web\"",
+    "build:web": "node scripts/clean-dist.cjs && vite build",
+    "start": "electron .",
+    "test": "node --test tests/*.test.cjs",
+    "test:e2e": "node scripts/e2e.cjs",
+    "test:e2e:v11": "node scripts/e2e-v11.cjs",
+    "icons": "node scripts/make-icons.cjs",
+    "dist": "npm run build:web && electron-builder --win nsis --x64",
+    "pack": "npm run build:web && electron-builder --dir"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^5.0.0",
+    "concurrently": "^9.1.2",
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.50.0",
+    "sharp": "^0.34.0",
+    "vite": "^7.0.0",
+    "@fontsource/noto-sans-sc": "^5.3.2",
+    "@fontsource/noto-serif-sc": "^5.3.2",
+    "@zxing/browser": "^0.2.0",
+    "@zxing/library": "^0.23.0",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "build": {
+    "appId": "com.xudewu.familyshelf",
+    "productName": "家藏书架",
+    "executableName": "FamilyShelf",
+    "copyright": "Copyright © 2026 xudewu",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "server/**/*",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "extraMetadata": {
+      "main": "electron/main.cjs"
+    },
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "FamilyShelf-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "家藏书架",
+      "installerLanguages": [
+        "zh_CN",
+        "en_US"
+      ],
+      "language": "2052",
+      "unicode": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": null
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xudewu/family-library.git"
+  },
+  "homepage": "https://github.com/xudewu/family-library#readme",
+  "bugs": {
+    "url": "https://github.com/xudewu/family-library/issues"
+  }
+}
