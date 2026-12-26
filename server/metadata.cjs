@@ -204,6 +204,7 @@ function mapOpenLibrary(isbn, item) {
     extra: {
       subjects: subjects.slice(0, 6),
       openlibrary_key: key,
+      openlibrary_author_keys: authors.map((a) => a && a.key).filter((k) => /^\/authors\/OL\d+A$/.test(String(k || ''))).slice(0, 3),
       identifiers: item.identifiers || {},
     },
   };
@@ -313,10 +314,166 @@ async function googleSearch(fetchImpl, query, opts) {
 /* ------------------------------ 合并逻辑 ------------------------------ */
 
 const SCALAR_FIELDS = [
-  'title', 'subtitle', 'authors', 'translators', 'publisher', 'publish_place', 'published_date',
-  'pages', 'price', 'binding', 'series', 'language', 'category', 'description', 'cover_url',
+  'title', 'subtitle', 'orig_title', 'authors', 'author_country', 'author_era', 'author_birth', 'author_death',
+  'translators', 'publisher', 'publish_place', 'published_date',
+  'pages', 'price', 'binding', 'series', 'series_no', 'language', 'category', 'description', 'cover_url',
   'external_rating', 'external_rating_count', 'source_url',
 ];
+
+/**
+ * 常见作者的国籍与时代提示库。仅作为自动补全的「可编辑建议」，
+ * 网络来源（Open Library 作者档案）优先，查不到时用它兜底，用户始终可手动修改。
+ * 格式：[作者名, 国家/地区, 时代, 生年, 卒年]
+ */
+const AUTHOR_HINTS = [
+  ['余华', '中国', '当代', '1960', ''], ['莫言', '中国', '当代', '1955', ''], ['刘慈欣', '中国', '当代', '1963', ''],
+  ['鲁迅', '中国', '近现代', '1881', '1936'], ['老舍', '中国', '近现代', '1899', '1966'], ['巴金', '中国', '近现代', '1904', '2005'],
+  ['钱钟书', '中国', '近现代', '1910', '1998'], ['杨绛', '中国', '近现代', '1911', '2016'], ['沈从文', '中国', '近现代', '1902', '1988'],
+  ['张爱玲', '中国', '近现代', '1920', '1995'], ['贾平凹', '中国', '当代', '1952', ''], ['路遥', '中国', '当代', '1949', '1992'],
+  ['陈忠实', '中国', '当代', '1942', '2016'], ['王小波', '中国', '当代', '1952', '1997'], ['汪曾祺', '中国', '近现代', '1920', '1997'],
+  ['史铁生', '中国', '当代', '1951', '2010'], ['迟子建', '中国', '当代', '1964', ''], ['毕飞宇', '中国', '当代', '1964', ''],
+  ['苏童', '中国', '当代', '1963', ''], ['王安忆', '中国', '当代', '1954', ''], ['韩少功', '中国', '当代', '1953', ''],
+  ['李娟', '中国', '当代', '1979', ''], ['三毛', '中国', '近现代', '1943', '1991'], ['金庸', '中国', '近现代', '1924', '2018'],
+  ['古龙', '中国', '近现代', '1938', '1985'], ['梁羽生', '中国', '近现代', '1924', '2009'], ['曹雪芹', '中国', '清代', '约1715', '约1763'],
+  ['罗贯中', '中国', '元末明初', '约1330', '约1400'], ['施耐庵', '中国', '元末明初', '约1296', '约1370'], ['吴承恩', '中国', '明代', '约1500', '约1582'],
+  ['司马迁', '中国', '西汉', '约前145', '约前86'], ['陶渊明', '中国', '东晋', '约365', '427'], ['李白', '中国', '唐代', '701', '762'],
+  ['杜甫', '中国', '唐代', '712', '770'], ['苏轼', '中国', '北宋', '1037', '1101'], ['王维', '中国', '唐代', '约701', '761'],
+  ['屈原', '中国', '战国', '约前340', '约前278'], ['庄子', '中国', '战国', '约前369', '约前286'], ['孔子', '中国', '春秋', '前551', '前479'],
+  ['老子', '中国', '春秋', '约前571', '约前471'], ['孙武', '中国', '春秋', '约前545', '约前470'], ['易中天', '中国', '当代', '1947', ''],
+  ['当年明月', '中国', '当代', '1979', ''], ['南派三叔', '中国', '当代', '1982', ''], ['郝景芳', '中国', '当代', '1984', ''],
+  ['韩寒', '中国', '当代', '1982', ''], ['郭敬明', '中国', '当代', '1983', ''], ['郑渊洁', '中国', '当代', '1955', ''],
+  ['杨红樱', '中国', '当代', '1962', ''], ['沈石溪', '中国', '当代', '1952', ''], ['秦文君', '中国', '当代', '1954', ''],
+  ['村上春树', '日本', '当代', '1949', ''], ['东野圭吾', '日本', '当代', '1958', ''], ['芥川龙之介', '日本', '近现代', '1892', '1927'],
+  ['太宰治', '日本', '近现代', '1909', '1948'], ['夏目漱石', '日本', '近现代', '1867', '1916'], ['川端康成', '日本', '近现代', '1899', '1972'],
+  ['三岛由纪夫', '日本', '近现代', '1925', '1970'], ['松本清张', '日本', '近现代', '1909', '1992'], ['宫崎骏', '日本', '当代', '1941', ''],
+  ['青山刚昌', '日本', '当代', '1963', ''], ['尾田荣一郎', '日本', '当代', '1975', ''], ['手冢治虫', '日本', '近现代', '1928', '1989'],
+  ['乔治·奥威尔', '英国', '20世纪', '1903', '1950'], ['奥威尔', '英国', '20世纪', '1903', '1950'],
+  ['J.K.罗琳', '英国', '当代', '1965', ''], ['J. K. Rowling', '英国', '当代', '1965', ''],
+  ['J.R.R.托尔金', '英国', '20世纪', '1892', '1973'], ['托尔金', '英国', '20世纪', '1892', '1973'],
+  ['阿加莎·克里斯蒂', '英国', '20世纪', '1890', '1976'], ['柯南·道尔', '英国', '19至20世纪', '1859', '1930'],
+  ['查尔斯·狄更斯', '英国', '19世纪', '1812', '1870'], ['狄更斯', '英国', '19世纪', '1812', '1870'],
+  ['简·奥斯汀', '英国', '18至19世纪', '1775', '1817'], ['莎士比亚', '英国', '文艺复兴', '1564', '1616'],
+  ['马克·吐温', '美国', '19至20世纪', '1835', '1910'], ['海明威', '美国', '20世纪', '1899', '1961'],
+  ['菲茨杰拉德', '美国', '20世纪', '1896', '1940'], ['欧·亨利', '美国', '19至20世纪', '1862', '1910'],
+  ['斯蒂芬·金', '美国', '当代', '1947', ''], ['丹·布朗', '美国', '当代', '1964', ''],
+  ['阿西莫夫', '美国', '20世纪', '1920', '1992'], ['雷·布拉德伯里', '美国', '20世纪', '1920', '2012'],
+  ['乔治·R.R.马丁', '美国', '当代', '1948', ''], ['尤瓦尔·赫拉利', '以色列', '当代', '1976', ''],
+  ['卡尔·萨根', '美国', '20世纪', '1934', '1996'], ['史蒂芬·霍金', '英国', '当代', '1942', '2018'],
+  ['列夫·托尔斯泰', '俄国', '19世纪', '1828', '1910'], ['陀思妥耶夫斯基', '俄国', '19世纪', '1821', '1881'],
+  ['契诃夫', '俄国', '19世纪', '1860', '1904'], ['普希金', '俄国', '19世纪', '1799', '1837'],
+  ['加西亚·马尔克斯', '哥伦比亚', '20世纪', '1927', '2014'], ['马尔克斯', '哥伦比亚', '20世纪', '1927', '2014'],
+  ['豪尔赫·博尔赫斯', '阿根廷', '20世纪', '1899', '1986'], ['博尔赫斯', '阿根廷', '20世纪', '1899', '1986'],
+  ['维克多·雨果', '法国', '19世纪', '1802', '1885'], ['雨果', '法国', '19世纪', '1802', '1885'],
+  ['巴尔扎克', '法国', '19世纪', '1799', '1850'], ['大仲马', '法国', '19世纪', '1802', '1870'],
+  ['儒勒·凡尔纳', '法国', '19世纪', '1828', '1905'], ['凡尔纳', '法国', '19世纪', '1828', '1905'],
+  ['安托万·德·圣埃克苏佩里', '法国', '20世纪', '1900', '1944'], ['圣埃克苏佩里', '法国', '20世纪', '1900', '1944'],
+  ['阿尔贝·加缪', '法国', '20世纪', '1913', '1960'], ['加缪', '法国', '20世纪', '1913', '1960'],
+  ['让-保罗·萨特', '法国', '20世纪', '1905', '1980'], ['萨特', '法国', '20世纪', '1905', '1980'],
+  ['弗朗茨·卡夫卡', '奥匈帝国', '20世纪', '1883', '1924'], ['卡夫卡', '奥匈帝国', '20世纪', '1883', '1924'],
+  ['弗里德里希·尼采', '德国', '19世纪', '1844', '1900'], ['尼采', '德国', '19世纪', '1844', '1900'],
+  ['西格蒙德·弗洛伊德', '奥地利', '19至20世纪', '1856', '1939'], ['弗洛伊德', '奥地利', '19至20世纪', '1856', '1939'],
+  ['卡尔·荣格', '瑞士', '20世纪', '1875', '1961'], ['荣格', '瑞士', '20世纪', '1875', '1961'],
+  ['亚当·斯密', '英国', '18世纪', '1723', '1790'], ['约翰·梅纳德·凯恩斯', '英国', '20世纪', '1883', '1946'],
+  ['丹尼尔·卡尼曼', '以色列/美国', '当代', '1934', '2024'], ['彼得·德鲁克', '美国', '20世纪', '1909', '2005'],
+  ['稻盛和夫', '日本', '当代', '1932', '2022'], ['安徒生', '丹麦', '19世纪', '1805', '1875'],
+  ['格林兄弟', '德国', '18至19世纪', '', ''], ['歌德', '德国', '18至19世纪', '1749', '1832'],
+];
+
+function cleanAuthorKey(name) {
+  return String(name || '').replace(/[\s·.．,，()（）]/g, '').toLowerCase();
+}
+
+function inferAuthorHints(authorsLine) {
+  const out = { author_country: '', author_era: '', author_birth: '', author_death: '' };
+  if (!authorsLine) return out;
+  const names = String(authorsLine).split(/\s*\/\s*/).filter(Boolean);
+  const countries = [];
+  const eras = [];
+  const births = [];
+  const deaths = [];
+  for (const raw of names) {
+    const key = cleanAuthorKey(raw);
+    if (!key) continue;
+    let hit = null;
+    for (const [name, country, era, birth, death] of AUTHOR_HINTS) {
+      const nk = cleanAuthorKey(name);
+      if (key === nk || (nk.length >= 3 && key.includes(nk))) { hit = { country, era, birth, death }; break; }
+    }
+    if (!hit) continue;
+    if (hit.country && !countries.includes(hit.country)) countries.push(hit.country);
+    if (hit.era && !eras.includes(hit.era)) eras.push(hit.era);
+    if (hit.birth && !births.includes(hit.birth)) births.push(hit.birth);
+    if (hit.death && !deaths.includes(hit.death)) deaths.push(hit.death);
+  }
+  out.author_country = countries.join(' / ');
+  out.author_era = eras.join(' / ');
+  out.author_birth = births.join(' / ');
+  out.author_death = deaths.join(' / ');
+  return out;
+}
+
+const OL_COUNTRY_NAMES = {
+  US: '美国', GB: '英国', CN: '中国', JP: '日本', FR: '法国', DE: '德国', RU: '俄罗斯',
+  CA: '加拿大', AU: '澳大利亚', IN: '印度', IT: '意大利', ES: '西班牙', BR: '巴西',
+  DK: '丹麦', SE: '瑞典', NO: '挪威', CH: '瑞士', AT: '奥地利', IL: '以色列', KR: '韩国',
+  TW: '中国台湾', HK: '中国香港',
+};
+
+function yearFromDate(s) {
+  const m = String(s || '').match(/(\d{3,4})/);
+  return m ? m[1] : '';
+}
+
+function eraFromYears(birth, death) {
+  const y = Number(yearFromDate(birth));
+  if (!y) return '';
+  if (y < 1900) return `${Math.floor(y / 100) + 1}世纪`;
+  if (y < 2000) return '20世纪';
+  return '当代';
+}
+
+/** 依据 Open Library 作者档案补充作者国家/年代；任何失败都静默忽略。 */
+async function enrichAuthorFromOpenLibrary(book, fetchImpl, timeoutMs) {
+  const keys = (book.extra && book.extra.openlibrary_author_keys) || [];
+  if (!Array.isArray(keys) || keys.length === 0) return;
+  const tasks = keys.slice(0, 3).map((key) =>
+    fetchJson(fetchImpl, `https://openlibrary.org${key}.json`, { timeoutMs: Math.min(timeoutMs, 3500) })
+      .then((d) => d && typeof d === 'object' ? d : null)
+      .catch(() => null),
+  );
+  const docs = (await Promise.all(tasks)).filter(Boolean);
+  if (!docs.length) return;
+  const countries = [];
+  const births = [];
+  const deaths = [];
+  for (const d of docs) {
+    const code = String(d.country || '').split('/').pop().trim().toUpperCase();
+    const cname = OL_COUNTRY_NAMES[code];
+    if (cname && !countries.includes(cname)) countries.push(cname);
+    const b = yearFromDate(d.birth_date);
+    const de = yearFromDate(d.death_date);
+    if (b && !births.includes(b)) births.push(b);
+    if (de && !deaths.includes(de)) deaths.push(de);
+  }
+  if (countries.length && !book.author_country) book.author_country = countries.join(' / ');
+  if (births.length && !book.author_birth) book.author_birth = births.join(' / ');
+  if (deaths.length && !book.author_death) book.author_death = deaths.join(' / ');
+  if (!book.author_era && book.author_birth) book.author_era = eraFromYears(book.author_birth, book.author_death);
+}
+
+async function enrichAuthorFields(book, { fetchImpl = fetch, timeoutMs = 7500 } = {}) {
+  if (!book) return book;
+  const hints = inferAuthorHints(book.authors);
+  for (const k of Object.keys(hints)) {
+    if (!book[k] && hints[k]) book[k] = hints[k];
+  }
+  if (!book.author_country || !book.author_birth || !book.author_era) {
+    try { await enrichAuthorFromOpenLibrary(book, fetchImpl, timeoutMs); } catch { /* ignore */ }
+  }
+  // 有生年但没有时代标签时自动推断
+  if (!book.author_era && book.author_birth) book.author_era = eraFromYears(book.author_birth, book.author_death);
+  return book;
+}
 
 function mergeResults(results, order) {
   const bySource = {};
@@ -370,7 +527,10 @@ async function lookupByISBN(rawIsbn, { fetchImpl = fetch, timeoutMs = 7500 } = {
   const providers = settled.map(({ value, ...rest }) => rest);
   const order = isChineseISBN(isbn) ? ['neodb', 'google', 'openlibrary'] : ['google', 'openlibrary', 'neodb'];
   const book = mergeResults(settled.map((s) => s.value).filter(Boolean), order);
-  if (book) book.isbn = isbn;
+  if (book) {
+    book.isbn = isbn;
+    await enrichAuthorFields(book, { fetchImpl, timeoutMs });
+  }
   return { found: Boolean(book), isbn, isbn10: norm.isbn10, book, providers };
 }
 
@@ -481,4 +641,5 @@ module.exports = {
   guessCategory,
   mapLanguage,
   formatISBN,
+  inferAuthorHints,
 };

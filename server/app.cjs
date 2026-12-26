@@ -9,13 +9,14 @@ const {
 } = require('./db.cjs');
 const { listPlans, computeStalledReadings, SHELF_STATE_LABEL } = require('./library-ext.cjs');
 const { registerExtendedRoutes } = require('./routes-ext.cjs');
+const { ensureMobileSettings, mobileAccessMiddleware, registerMobileRoutes } = require('./mobile.cjs');
 const { normalizeISBN } = require('./isbn.cjs');
-const { lookupByISBN, searchBooks, downloadCover, formatISBN } = require('./metadata.cjs');
+const { lookupByISBN, searchBooks, downloadCover, formatISBN, inferAuthorHints } = require('./metadata.cjs');
 const { computeAnalytics } = require('./analytics.cjs');
 const { fallbackCover } = require('./covers.cjs');
 const { seedDemo } = require('./demo.cjs');
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 /* ----------------------------- 小工具 ----------------------------- */
 
@@ -110,9 +111,10 @@ function parseCSV(text) {
 /* ----------------------------- 数据读取 ----------------------------- */
 
 const BOOK_FIELDS = [
-  'isbn', 'title', 'subtitle', 'authors', 'translators', 'publisher', 'publish_place', 'published_date', 'pages',
-  'price', 'binding', 'series', 'language', 'category', 'description', 'cover_file', 'cover_url', 'location', 'tags',
-  'source', 'source_url', 'external_rating', 'external_rating_count', 'extra',
+  'isbn', 'title', 'subtitle', 'orig_title', 'authors', 'author_country', 'author_era', 'author_birth', 'author_death',
+  'translators', 'publisher', 'publish_place', 'published_date', 'pages',
+  'price', 'binding', 'series', 'series_no', 'language', 'category', 'description', 'cover_file', 'cover_url', 'location', 'tags',
+  'source', 'source_url', 'external_rating', 'external_rating_count', 'notes', 'extra',
 ];
 
 function parseBookRow(row) {
@@ -547,7 +549,7 @@ function bookPayloadFromBody(body, { partial = false } = {}) {
   if (has('subtitle')) out.subtitle = str(body.subtitle, 300);
   if (has('authors')) out.authors = Array.isArray(body.authors) ? body.authors.join(' / ') : str(body.authors, 500);
   if (has('translators')) out.translators = Array.isArray(body.translators) ? body.translators.join(' / ') : str(body.translators, 500);
-  for (const [key, max] of [['publisher', 200], ['publish_place', 120], ['published_date', 60], ['price', 60], ['binding', 60], ['series', 200], ['language', 60], ['category', 60], ['description', 12000], ['location', 120], ['source_url', 1000], ['purchase_channel', 120], ['currency', 8]]) {
+  for (const [key, max] of [['orig_title', 300], ['author_country', 120], ['author_era', 120], ['author_birth', 60], ['author_death', 60], ['publisher', 200], ['publish_place', 120], ['published_date', 60], ['price', 60], ['binding', 60], ['series', 200], ['series_no', 80], ['language', 60], ['category', 60], ['description', 12000], ['location', 120], ['source_url', 1000], ['purchase_channel', 120], ['currency', 8], ['notes', 4000]]) {
     if (has(key)) out[key] = key === 'currency' ? (str(body[key], 8).toUpperCase() || 'CNY') : str(body[key], max);
   }
   if (has('pages')) {
@@ -623,21 +625,23 @@ function removeCoverFile(coversDir, filename) {
 }
 
 const BOOK_INSERT_COLS = [
-  'isbn', 'title', 'subtitle', 'authors', 'translators', 'publisher', 'publish_place', 'published_date', 'pages',
+  'isbn', 'title', 'subtitle', 'orig_title', 'authors', 'author_country', 'author_era', 'author_birth', 'author_death',
+  'translators', 'publisher', 'publish_place', 'published_date', 'pages',
   'word_count', 'price', 'list_price', 'purchase_price', 'purchase_date', 'purchase_channel', 'currency',
-  'binding', 'series', 'language', 'category', 'description', 'cover_file', 'cover_url', 'location', 'tags',
+  'binding', 'series', 'series_no', 'language', 'category', 'description', 'cover_file', 'cover_url', 'location', 'tags',
   'shelf_state', 'ownership', 'copy_count', 'age_min', 'age_max',
-  'source', 'source_url', 'external_rating', 'external_rating_count', 'extra', 'created_at', 'updated_at',
+  'source', 'source_url', 'external_rating', 'external_rating_count', 'notes', 'extra', 'created_at', 'updated_at',
 ];
 
 function insertBook(db, fields) {
   const now = nowISO();
   const data = {
-    isbn: null, title: '', subtitle: '', authors: '', translators: '', publisher: '', publish_place: '', published_date: '',
+    isbn: null, title: '', subtitle: '', orig_title: '', authors: '', author_country: '', author_era: '', author_birth: '', author_death: '',
+    translators: '', publisher: '', publish_place: '', published_date: '',
     pages: null, word_count: null, price: '', list_price: null, purchase_price: null, purchase_date: '', purchase_channel: '', currency: 'CNY',
-    binding: '', series: '', language: '', category: '', description: '', cover_file: '', cover_url: '',
+    binding: '', series: '', series_no: '', language: '', category: '', description: '', cover_file: '', cover_url: '',
     location: '', tags: '', shelf_state: 'shelf', ownership: 'owned', copy_count: 1, age_min: null, age_max: null,
-    source: 'manual', source_url: '', external_rating: null, external_rating_count: null, extra: '{}',
+    source: 'manual', source_url: '', external_rating: null, external_rating_count: null, notes: '', extra: '{}',
     ...fields, created_at: fields.created_at || now, updated_at: now,
   };
   if (data.list_price == null && data.price) data.list_price = parsePriceFromText(data.price);
@@ -658,7 +662,12 @@ function insertBook(db, fields) {
 const CSV_ALIASES = {
   title: ['书名', '标题', 'title', 'name', '题名'],
   subtitle: ['副标题', 'subtitle'],
+  orig_title: ['原著名', '原文书名', '原名', 'orig_title', 'original_title'],
   authors: ['作者', 'author', 'authors', '作者名'],
+  author_country: ['作者国家', '作者国籍', '作者地区', 'author_country'],
+  author_era: ['作者年代', '作者时代', 'author_era'],
+  author_birth: ['作者生年', '出生年份', 'author_birth'],
+  author_death: ['作者卒年', '逝世年份', 'author_death'],
   translators: ['译者', 'translator', 'translators'],
   isbn: ['isbn', 'isbn-13', 'isbn13', 'isbn-10', '书号'],
   publisher: ['出版社', 'publisher', '出版社/出版机构'],
@@ -667,6 +676,7 @@ const CSV_ALIASES = {
   price: ['价格', '定价', 'price'],
   binding: ['装帧', 'binding'],
   series: ['丛书', '系列', 'series'],
+  series_no: ['系列序号', '丛书序号', '第几册', 'series_no'],
   language: ['语言', 'language'],
   category: ['分类', '类别', 'category', 'genre', '类型'],
   location: ['位置', '书架', '存放位置', 'location', 'shelf'],
@@ -683,6 +693,7 @@ const CSV_ALIASES = {
   shelf_state: ['书架状态', '收藏状态', 'shelf_state'],
   ownership: ['产权来源', '来源方式', 'ownership'],
   copy_count: ['复本数', '册数', '复本册数', 'copy_count'],
+  notes: ['备注', '私人备注', '藏书备注', 'notes', 'note'],
 };
 
 function normalizeHeader(h) {
@@ -728,7 +739,12 @@ function importBooksCsv(db, coversDir, csvText) {
         const fields = bookPayloadFromBody({
           title,
           subtitle: get('subtitle'),
+          orig_title: get('orig_title'),
           authors: get('authors'),
+          author_country: get('author_country'),
+          author_era: get('author_era'),
+          author_birth: get('author_birth'),
+          author_death: get('author_death'),
           translators: get('translators'),
           publisher: get('publisher'),
           published_date: get('published_date'),
@@ -736,6 +752,7 @@ function importBooksCsv(db, coversDir, csvText) {
           price: get('price'),
           binding: get('binding'),
           series: get('series'),
+          series_no: get('series_no'),
           language: get('language'),
           category: get('category'),
           location: get('location'),
@@ -752,6 +769,7 @@ function importBooksCsv(db, coversDir, csvText) {
           ...(get('copy_count') !== '' ? { copy_count: get('copy_count') } : {}),
           shelf_state: normalizeShelfState(get('shelf_state')),
           external_rating: get('external_rating') || null,
+          notes: get('notes'),
           source: 'import',
           extra: {},
         });
@@ -776,7 +794,7 @@ function exportBackup(db) {
   settings.family_name = getSetting(db, 'family_name', '我们的家');
   return {
     app: 'family-shelf',
-    version: 2,
+    version: 3,
     exportedAt: nowISO(),
     settings,
     readers: db.prepare('SELECT * FROM readers ORDER BY id').all(),
@@ -810,19 +828,21 @@ function restoreBackup(db, payload) {
     const bookStmt = db.prepare(`INSERT INTO books(${bookCols.join(',')}) VALUES(${bookCols.map(() => '?').join(',')})`);
     for (const b of books) {
       const merged = {
-        isbn: b.isbn || null, title: str(b.title, 300) || '未命名', subtitle: str(b.subtitle, 300), authors: str(b.authors, 500), translators: str(b.translators, 500),
+        isbn: b.isbn || null, title: str(b.title, 300) || '未命名', subtitle: str(b.subtitle, 300), orig_title: str(b.orig_title, 300),
+        authors: str(b.authors, 500), author_country: str(b.author_country, 120), author_era: str(b.author_era, 120),
+        author_birth: str(b.author_birth, 60), author_death: str(b.author_death, 60), translators: str(b.translators, 500),
         publisher: str(b.publisher, 200), publish_place: str(b.publish_place, 120), published_date: str(b.published_date, 60), pages: nullableInt(b.pages),
         word_count: b.word_count ? nullableInt(b.word_count) : null,
         price: str(b.price, 60), list_price: b.list_price != null ? Number(b.list_price) : parsePriceFromText(b.price),
         purchase_price: b.purchase_price != null && b.purchase_price !== '' ? Number(b.purchase_price) : null,
         purchase_date: isValidDateStr(b.purchase_date) ? b.purchase_date : '', purchase_channel: str(b.purchase_channel, 120), currency: str(b.currency, 8) || 'CNY',
-        binding: str(b.binding, 60), series: str(b.series, 200), language: str(b.language, 60), category: str(b.category, 60), description: str(b.description, 12000),
+        binding: str(b.binding, 60), series: str(b.series, 200), series_no: str(b.series_no, 80), language: str(b.language, 60), category: str(b.category, 60), description: str(b.description, 12000),
         cover_file: str(b.cover_file, 200), cover_url: str(b.cover_url, 1500), location: str(b.location, 120), tags: tagsToString(b.tags),
         shelf_state: ['shelf', 'wishlist', 'archived'].includes(b.shelf_state) ? b.shelf_state : 'shelf',
         ownership: ['owned', 'gift', 'borrowed', 'digital'].includes(b.ownership) ? b.ownership : 'owned',
         copy_count: Math.max(1, nullableInt(b.copy_count) || 1), age_min: b.age_min == null ? null : Number(b.age_min), age_max: b.age_max == null ? null : Number(b.age_max),
         source: str(b.source, 40) || 'manual', source_url: str(b.source_url, 1000), external_rating: b.external_rating == null ? null : Number(b.external_rating),
-        external_rating_count: nullableInt(b.external_rating_count), extra: typeof b.extra === 'string' ? b.extra : JSON.stringify(b.extra || {}),
+        external_rating_count: nullableInt(b.external_rating_count), notes: str(b.notes, 4000), extra: typeof b.extra === 'string' ? b.extra : JSON.stringify(b.extra || {}),
         created_at: b.created_at || nowISO(), updated_at: b.updated_at || nowISO(),
       };
       bookStmt.run(Number(b.id), ...BOOK_INSERT_COLS.map((c) => merged[c] ?? null));
@@ -877,11 +897,13 @@ function createApp(options = {}) {
   const distDir = path.resolve(options.distDir || path.join(__dirname, '..', 'dist'));
   fs.mkdirSync(coversDir, { recursive: true });
   const db = openDatabase(dataDir);
+  ensureMobileSettings(db);
   const fetchImpl = options.fetchImpl || fetch;
   const metaTimeoutMs = options.metadataTimeoutMs || 7500;
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '24mb' }));
+  app.locals.mobilePort = 0;
 
   app.locals.db = db;
   app.locals.dataDir = dataDir;
@@ -1030,6 +1052,27 @@ function createApp(options = {}) {
     res.json(listBooks(db, req.query));
   });
 
+  /** 手机扫码后第一步查重：已收录则直接返回书目摘要，避免重复录入。 */
+  api.get('/books/check-isbn', (req, res) => {
+    const norm = normalizeISBN(str(req.query.isbn, 40));
+    if (!norm.valid) throw httpError(400, norm.reason || 'ISBN 格式不正确', 'INVALID_ISBN');
+    const dto = buildBookDtos(db).find((b) => b.isbn === norm.isbn13);
+    if (!dto) return res.json({ exists: false, isbn: norm.isbn13, isbn10: norm.isbn10, book: null });
+    res.json({
+      exists: true,
+      isbn: norm.isbn13,
+      isbn10: norm.isbn10,
+      book: {
+        id: dto.id, title: dto.title, subtitle: dto.subtitle, authors: dto.authors,
+        publisher: dto.publisher, published_date: dto.published_date, isbn: dto.isbn,
+        shelf_state: dto.shelf_state, shelf_state_label: SHELF_STATE_LABEL[dto.shelf_state] || dto.shelf_state,
+        ownership: dto.ownership, copy_count: dto.copy_count, cover_endpoint: dto.cover_endpoint,
+        created_at: dto.created_at, reading_count: dto.reading_count, finished_count: dto.finished_count,
+        total_minutes: dto.total_minutes, notes: dto.notes || '',
+      },
+    });
+  });
+
   api.get('/books/:id', (req, res) => {
     const id = Number(req.params.id);
     const book = buildBookDtos(db).find((b) => b.id === id);
@@ -1141,7 +1184,12 @@ function createApp(options = {}) {
     const m = result.book;
     const updates = {
       subtitle: m.subtitle || existing.subtitle,
+      orig_title: m.orig_title || existing.orig_title,
       authors: m.authors || existing.authors,
+      author_country: m.author_country || existing.author_country,
+      author_era: m.author_era || existing.author_era,
+      author_birth: m.author_birth || existing.author_birth,
+      author_death: m.author_death || existing.author_death,
       translators: m.translators || existing.translators,
       publisher: m.publisher || existing.publisher,
       publish_place: m.publish_place || existing.publish_place,
@@ -1150,6 +1198,7 @@ function createApp(options = {}) {
       price: m.price || existing.price,
       binding: m.binding || existing.binding,
       series: m.series || existing.series,
+      series_no: m.series_no || existing.series_no,
       language: m.language || existing.language,
       category: m.category || existing.category,
       description: m.description && m.description.length >= 20 ? m.description : (existing.description || m.description),
@@ -1189,6 +1238,16 @@ function createApp(options = {}) {
       if (existing) existingBookId = existing.id;
     }
     res.json({ ...result, existingBookId });
+  });
+
+  api.get('/metadata/author-hint', (req, res) => {
+    const name = str(req.query.name, 300);
+    if (!name) throw httpError(400, '请输入作者名');
+    res.json({
+      ...inferAuthorHints(name),
+      countries: ['中国', '日本', '英国', '美国', '法国', '德国', '俄国', '丹麦', '意大利', '西班牙', '以色列', '印度', '韩国', '加拿大', '澳大利亚', '其他'],
+      eras: ['先秦', '汉代', '唐代', '宋代', '元末明初', '明代', '清代', '近现代', '19世纪', '20世纪', '当代', '其他'],
+    });
   });
 
   api.get('/metadata/search', async (req, res) => {
@@ -1557,11 +1616,11 @@ function createApp(options = {}) {
 
   api.get('/export/books.csv', (req, res) => {
     const books = buildBookDtos(db);
-    const header = ['书名', '副标题', '作者', '译者', 'ISBN', '出版社', '出版日期', '页数', '价格', '装帧', '丛书', '语言', '分类', '位置', '标签', '简介', '阅读次数', '读完次数', '累计阅读分钟', '评分', '来源', '添加时间',
+    const header = ['书名', '副标题', '原著名', '作者', '作者国家', '作者年代', '作者生年', '作者卒年', '译者', 'ISBN', '出版社', '出版日期', '页数', '价格', '装帧', '丛书', '系列序号', '语言', '分类', '位置', '标签', '简介', '备注', '阅读次数', '读完次数', '累计阅读分钟', '评分', '来源', '添加时间',
       '字数', '定价数值', '实付金额', '购买日期', '购买渠道', '币种', '复本数', '书架状态', '产权来源', '适读年龄下限', '适读年龄上限'];
     const rows = [header, ...books.map((b) => [
-      b.title, b.subtitle, b.authors, b.translators, b.isbn || '', b.publisher, b.published_date, b.pages ?? '', b.price, b.binding,
-      b.series, b.language, b.category, b.location, b.tags.join('、'), b.description, b.reading_count, b.finished_count, b.total_minutes,
+      b.title, b.subtitle, b.orig_title || '', b.authors, b.author_country || '', b.author_era || '', b.author_birth || '', b.author_death || '', b.translators, b.isbn || '', b.publisher, b.published_date, b.pages ?? '', b.price, b.binding,
+      b.series || '', b.series_no || '', b.language, b.category, b.location, b.tags.join('、'), b.description, b.notes || '', b.reading_count, b.finished_count, b.total_minutes,
       b.external_rating ?? '', b.source, b.created_at,
       b.word_count ?? '', b.list_price ?? '', b.purchase_price ?? '', b.purchase_date || '', b.purchase_channel || '', b.currency || 'CNY',
       b.copy_count || 1, SHELF_STATE_LABEL[b.shelf_state] || b.shelf_state, b.ownership || 'owned', b.age_min ?? '', b.age_max ?? '',
@@ -1603,12 +1662,14 @@ function createApp(options = {}) {
   /* ------------------------- API 404 与错误处理 ------------------------- */
 
   registerExtendedRoutes(api, { db });
-
+  registerMobileRoutes(api, { db, app, loopbackCheck: options.isLoopbackFn });
+  app.use('/api', mobileAccessMiddleware(db, options.isLoopbackFn));
   app.use('/api', api);
   app.use('/api', (req, res) => res.status(404).json({ error: '接口不存在' }));
 
   if (fs.existsSync(distDir)) {
     app.use(express.static(distDir, { index: false, maxAge: '1h' }));
+    app.get('/mobile', (req, res) => res.redirect('/mobile.html'));
     app.get('*', (req, res) => res.sendFile(path.join(distDir, 'index.html')));
   }
 

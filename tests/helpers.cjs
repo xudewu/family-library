@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 /** 构造一个带可控 fetch 的测试用应用，返回请求助手。 */
-async function startTestServer({ fetchImpl, demo = false } = {}) {
+async function startTestServer({ fetchImpl, demo = false, isLoopbackFn, customRequest } = {}) {
   const { createApp } = require('../server/app.cjs');
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'family-shelf-test-'));
   const fakeFetch = fetchImpl || makeFakeFetch();
@@ -15,14 +15,15 @@ async function startTestServer({ fetchImpl, demo = false } = {}) {
     distDir: path.join(dataDir, 'no-dist'),
     fetchImpl: fakeFetch,
     metadataTimeoutMs: 400,
+    isLoopbackFn,
   });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
   const base = `http://127.0.0.1:${server.address().port}`;
 
-  async function request(method, p, body) {
-    const opts = { method, headers: {} };
+  async function request(method, p, body, headers = {}) {
+    const opts = { method, headers: { ...headers } };
     if (body !== undefined) {
       opts.headers['Content-Type'] = 'application/json';
       opts.body = JSON.stringify(body);
@@ -38,10 +39,10 @@ async function startTestServer({ fetchImpl, demo = false } = {}) {
 
   return {
     base, dataDir, db, server,
-    get: (p) => request('GET', p),
-    post: (p, b = {}) => request('POST', p, b),
-    put: (p, b = {}) => request('PUT', p, b),
-    del: (p) => request('DELETE', p),
+    get: (p, h) => request('GET', p, undefined, h),
+    post: (p, b = {}, h) => request('POST', p, b, h),
+    put: (p, b = {}, h) => request('PUT', p, b, h),
+    del: (p, h) => request('DELETE', p, undefined, h),
     close: () => new Promise((resolve) => {
       server.closeAllConnections?.();
       server.close(() => { try { db.close(); } catch { /* ignore */ } resolve(); });

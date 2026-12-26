@@ -9,7 +9,8 @@ const port = Number(process.env.PORT || 4173);
 const dataDir = process.env.FAMILY_SHELF_DATA || path.join(__dirname, '..', 'data');
 const { app, db } = createApp({ dataDir });
 
-const server = app.listen(port, '127.0.0.1', () => {
+app.locals.mobilePort = port;
+const server = app.listen(port, '0.0.0.0', () => {
   console.log(`[family-shelf] http://127.0.0.1:${port}  data=${dataDir}`);
 });
 

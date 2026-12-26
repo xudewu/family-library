@@ -1437,3 +1437,43 @@ img { max-width: 100%; }
   .pdf-portrait .analytics-row.cols-2-1 > * { margin-bottom: 14px; }
   .pdf-portrait .year-shelf-grid, .pdf-portrait .journey-reviews-grid { grid-template-columns: repeat(2, 1fr) !important; }
 }
+
+/* ---------------- v1.2 手机扫码录入与深度档案 ---------------- */
+.mobile-pair { display: flex; flex-direction: column; gap: 16px; }
+.mp-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.mp-steps > div { display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; border-radius: 10px; background: var(--bg-soft, #f7f2e8); border: 1px solid var(--line, #e5dccd); }
+.mp-steps > div > span { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.mp-steps p { margin: 0; font-size: 12.5px; color: var(--muted, #7c6f63); line-height: 1.45; }
+.mp-steps strong { color: var(--ink, #2d241d); }
+.mp-main { display: flex; gap: 18px; align-items: stretch; padding: 16px; border-radius: 14px; border: 1px solid var(--line, #e5dccd); background: #fffdf8; }
+.mp-main.is-off { opacity: .7; }
+.mp-qr-box { flex: none; width: 168px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 10px; border-radius: 12px; background: #faf6ee; border: 1px dashed var(--line, #e5dccd); }
+.mp-qr-box img { width: 144px; height: 144px; display: block; }
+.mp-qr-off { width: 144px; height: 144px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted, #7c6f63); }
+.mp-qr-caption { font-size: 11.5px; color: var(--muted, #7c6f63); }
+.mp-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.mp-code-line, .mp-url-line { display: flex; flex-direction: column; gap: 4px; }
+.mp-code-line { flex-direction: row; align-items: center; gap: 12px; }
+.mp-code-line > span, .mp-url-line > span { font-size: 12px; color: var(--muted, #7c6f63); white-space: nowrap; }
+.mp-code { font-size: 26px; letter-spacing: 5px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.mp-url-row { display: flex; align-items: center; gap: 6px; }
+.mp-url-row code { font-size: 12.5px; padding: 4px 8px; border-radius: 6px; background: var(--bg-soft, #f7f2e8); word-break: break-all; }
+.mp-alt-urls { font-size: 11px; color: var(--muted, #7c6f63); display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.mp-alt-urls code { font-size: 10.5px; }
+.mp-toggle-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line, #e5dccd); }
+.switch-label { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.switch-label input { width: 16px; height: 16px; accent-color: var(--accent); }
+.mp-feature-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mp-feature-grid > div { display: flex; align-items: flex-start; gap: 9px; padding: 11px 13px; border-radius: 10px; background: #fffdf8; border: 1px solid var(--line, #e5dccd); }
+.mp-feature-grid svg { flex: none; color: var(--accent); margin-top: 2px; }
+.mp-feature-grid strong { display: block; font-size: 13px; }
+.mp-feature-grid p { margin: 2px 0 0; font-size: 11.5px; color: var(--muted, #7c6f63); line-height: 1.45; }
+.mp-tip { margin: 0; font-size: 12px; color: var(--muted, #7c6f63); line-height: 1.55; }
+.mobile-entry-card .settings-action-row { align-items: center; }
+.author-hint-row { display: flex; align-items: center; }
+.detail-private-note { margin: 10px 0 0; padding: 10px 13px; border-radius: 9px; background: #fdf8ef; border: 1px solid rgba(180,83,42,.18); font-size: 13px; color: var(--muted, #7c6f63); }
+.detail-private-note strong { display: block; font-size: 12px; color: var(--accent); margin-bottom: 3px; }
+@media (max-width: 720px) {
+  .mp-main { flex-direction: column; }
+  .mp-steps, .mp-feature-grid { grid-template-columns: 1fr; }
+}

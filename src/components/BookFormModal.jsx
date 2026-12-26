@@ -8,10 +8,11 @@ import { Modal, Spinner, BookCover, ProviderPills, Field, Tag } from './ui.jsx';
 import { sourceLabel, OWNERSHIP_LABEL, SHELF_STATE_LABEL, PURCHASE_CHANNELS, formatMoney } from '../utils.js';
 
 const EMPTY_DRAFT = {
-  isbn: '', title: '', subtitle: '', authors: '', translators: '', publisher: '', published_date: '', pages: '', word_count: '',
+  isbn: '', title: '', subtitle: '', orig_title: '', authors: '', author_country: '', author_era: '', author_birth: '', author_death: '',
+  translators: '', publisher: '', published_date: '', pages: '', word_count: '',
   price: '', list_price: '', purchase_price: '', purchase_date: '', purchase_channel: '', currency: 'CNY',
   shelf_state: 'shelf', ownership: 'owned', copy_count: '1', age_min: '', age_max: '',
-  binding: '', series: '', language: '', category: '', location: '', tags: '', description: '', cover_url: '',
+  binding: '', series: '', series_no: '', language: '', category: '', location: '', tags: '', description: '', notes: '', cover_url: '',
   source: 'manual', source_url: '', external_rating: '', external_rating_count: '', extra: {},
 };
 
@@ -30,7 +31,12 @@ function toDraft(book) {
     isbn: book.isbn || '',
     title: book.title || '',
     subtitle: book.subtitle || '',
+    orig_title: book.orig_title || '',
     authors: book.authors || '',
+    author_country: book.author_country || '',
+    author_era: book.author_era || '',
+    author_birth: book.author_birth || '',
+    author_death: book.author_death || '',
     translators: book.translators || '',
     publisher: book.publisher || '',
     published_date: book.published_date || '',
@@ -49,11 +55,13 @@ function toDraft(book) {
     age_max: book.age_max == null ? '' : String(book.age_max),
     binding: book.binding || '',
     series: book.series || '',
+    series_no: book.series_no || '',
     language: book.language || '',
     category: book.category || '',
     location: book.location || '',
     tags: Array.isArray(book.tags) ? book.tags.join(', ') : (book.tags || ''),
     description: book.description || '',
+    notes: book.notes || '',
     cover_url: book.cover_url || '',
     source: book.source || 'manual',
     source_url: book.source_url || '',
@@ -284,6 +292,24 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
   };
 
   const setField = (key, value) => setDraft((d) => ({ ...d, [key]: value }));
+
+  const inferAuthor = async () => {
+    if (!draft.authors.trim()) { toast?.('请先填写作者名', 'error'); return; }
+    try {
+      const res = await api(`/metadata/author-hint?name=${encodeURIComponent(draft.authors.trim())}`);
+      let filled = 0;
+      setDraft((d) => {
+        const next = { ...d };
+        for (const k of ['author_country', 'author_era', 'author_birth', 'author_death']) {
+          if (res[k] && !next[k]) { next[k] = res[k]; filled += 1; }
+        }
+        return next;
+      });
+      toast?.(filled ? `已补全 ${filled} 项作者档案，可继续修改` : '没有找到这位作者的预设信息，可手动填写', filled ? 'success' : 'info');
+    } catch (err) {
+      toast?.(err.message || '推断失败', 'error');
+    }
+  };
 
   const handleCoverFile = async (e) => {
     const file = e.target.files?.[0];
@@ -584,8 +610,18 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
                 <div className="form-section-title span-2">书目信息</div>
                 <Field label="书名" required className="span-2"><input className="input" value={draft.title} onChange={(e) => setField('title', e.target.value)} placeholder="例如：活着" /></Field>
                 <Field label="副标题" className="span-2"><input className="input" value={draft.subtitle} onChange={(e) => setField('subtitle', e.target.value)} placeholder="没有可留空" /></Field>
+                <Field label="原著名 / 原文书名" className="span-2"><input className="input" value={draft.orig_title} onChange={(e) => setField('orig_title', e.target.value)} placeholder="如 To Live / 原文标题" /></Field>
                 <Field label="作者"><input className="input" value={draft.authors} onChange={(e) => setField('authors', e.target.value)} placeholder="多位作者用 / 分隔" /></Field>
                 <Field label="译者"><input className="input" value={draft.translators} onChange={(e) => setField('translators', e.target.value)} placeholder="没有可留空" /></Field>
+
+                <div className="form-section-title span-2">作者与系列档案</div>
+                <div className="span-2 author-hint-row">
+                  <button type="button" className="btn btn-outline btn-sm" onClick={inferAuthor}><Sparkles size={14} />根据作者名补全国家与年代</button>
+                </div>
+                <Field label="作者国家 / 地区"><input className="input" value={draft.author_country} onChange={(e) => setField('author_country', e.target.value)} placeholder="如 中国 / 日本" /></Field>
+                <Field label="作者年代"><input className="input" value={draft.author_era} onChange={(e) => setField('author_era', e.target.value)} placeholder="如 当代 / 唐代 / 20世纪" /></Field>
+                <Field label="作者生年"><input className="input" value={draft.author_birth} onChange={(e) => setField('author_birth', e.target.value)} placeholder="如 1960" /></Field>
+                <Field label="作者卒年"><input className="input" value={draft.author_death} onChange={(e) => setField('author_death', e.target.value)} placeholder="在世可留空" /></Field>
                 <Field label="出版社"><input className="input" value={draft.publisher} onChange={(e) => setField('publisher', e.target.value)} /></Field>
                 <Field label="出版日期"><input className="input" value={draft.published_date} onChange={(e) => setField('published_date', e.target.value)} placeholder="如 2012-08" /></Field>
                 <Field label="页数"><input className="input" type="number" min="1" value={draft.pages} onChange={(e) => setField('pages', e.target.value)} placeholder="如 191" /></Field>
@@ -594,6 +630,7 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
                 <Field label="定价（元）" hint="用于计算折扣"><input className="input" type="number" min="0" step="0.01" value={draft.list_price} onChange={(e) => setField('list_price', e.target.value)} placeholder="如 39.80" /></Field>
                 <Field label="装帧"><input className="input" value={draft.binding} onChange={(e) => setField('binding', e.target.value)} placeholder="平装 / 精装" /></Field>
                 <Field label="丛书 / 系列"><input className="input" value={draft.series} onChange={(e) => setField('series', e.target.value)} /></Field>
+                <Field label="系列序号"><input className="input" value={draft.series_no} onChange={(e) => setField('series_no', e.target.value)} placeholder="如 第 1 册 / 上卷" /></Field>
                 <Field label="语言"><input className="input" value={draft.language} onChange={(e) => setField('language', e.target.value)} placeholder="中文" /></Field>
                 <Field label="分类">
                   <input className="input" list="category-list" value={draft.category} onChange={(e) => setField('category', e.target.value)} placeholder="文学 / 科幻 / 儿童…" />
@@ -640,6 +677,7 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
                   </div>
                 </Field>
                 <Field label="内容简介" className="span-2"><textarea className="input textarea" rows="4" value={draft.description} onChange={(e) => setField('description', e.target.value)} placeholder="这本书讲了什么？" /></Field>
+                <Field label="私人备注" className="span-2"><textarea className="input textarea" rows="2" value={draft.notes} onChange={(e) => setField('notes', e.target.value)} placeholder="什么时候买的、送给谁、关于这本书的故事…" /></Field>
               </div>
               <datalist id="purchase-channel-list">{PURCHASE_CHANNELS.map((c) => <option key={c} value={c} />)}</datalist>
               <datalist id="category-list">{CATEGORIES.map((c) => <option key={c} value={c} />)}</datalist>

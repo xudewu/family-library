@@ -4,6 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { app, BrowserWindow, Menu, ipcMain, shell, session, dialog } = require('electron');
 const { createApp } = require('../server/app.cjs');
+const { lanUrlFor } = require('../server/mobile.cjs');
 
 const isDev = !app.isPackaged;
 
@@ -22,12 +23,20 @@ async function startServer() {
   const created = createApp({ dataDir });
   db = created.db;
   await new Promise((resolve, reject) => {
-    const server = created.app.listen(0, '127.0.0.1', () => resolve(server));
-    server.on('error', reject);
+    // 绑定 0.0.0.0 以便同一家庭 WiFi 下的手机扫码录入；受限环境回退本机回环
+    const server = created.app.listen(0, '0.0.0.0', () => resolve(server));
+    server.on('error', (err) => {
+      if (err.code === 'EADDRNOTAVAIL' || err.code === 'EACCES') {
+        const fallback = created.app.listen(0, '127.0.0.1', () => resolve(fallback));
+        fallback.on('error', reject);
+        httpServer = fallback;
+      } else reject(err);
+    });
     httpServer = server;
   });
   const port = httpServer.address().port;
-  serverInfo = { port, dataDir, url: `http://127.0.0.1:${port}` };
+  created.app.locals.mobilePort = port;
+  serverInfo = { port, dataDir, url: `http://127.0.0.1:${port}`, lanUrl: lanUrlFor(port) };
   return serverInfo;
 }
 

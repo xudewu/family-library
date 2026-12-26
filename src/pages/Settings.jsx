@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Database, Download, Upload, FolderOpen, Info, AlertTriangle, RefreshCw, Sparkles, Trash2, ShieldCheck, FileJson, FileSpreadsheet, BookOpen, CheckCircle2, ExternalLink, HardDrive,
+  Database, Download, Upload, FolderOpen, Info, AlertTriangle, RefreshCw, Sparkles, Trash2, ShieldCheck, FileJson, FileSpreadsheet, BookOpen, CheckCircle2, ExternalLink, HardDrive, Smartphone, QrCode,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { ConfirmModal, Field, SectionHead, Spinner, Tag } from '../components/ui.jsx';
@@ -20,7 +20,7 @@ async function downloadUrl(url, filename) {
   setTimeout(() => URL.revokeObjectURL(objUrl), 8000);
 }
 
-export default function Settings({ overview, refresh, bump, toast, focus = '' }) {
+export default function Settings({ overview, refresh, bump, toast, focus = '', onMobilePair }) {
   const [familyName, setFamilyName] = useState(overview?.familyName || '');
   const [savingName, setSavingName] = useState(false);
   const [appInfo, setAppInfo] = useState(null);
@@ -147,7 +147,7 @@ export default function Settings({ overview, refresh, bump, toast, focus = '' })
             <div><span>藏书</span><strong>{stats.books || 0} 本</strong></div>
             <div><span>家庭成员</span><strong>{stats.readers || 0} 位</strong></div>
             <div><span>阅读记录</span><strong>{stats.totalSessions || 0} 次</strong></div>
-            <div><span>当前版本</span><strong>v{overview?.version || '1.1.0'}</strong></div>
+            <div><span>当前版本</span><strong>v{overview?.version || '1.2.0'}</strong></div>
           </div>
           {appInfo?.dataDir && (
             <div className="data-dir-box">
@@ -157,6 +157,18 @@ export default function Settings({ overview, refresh, bump, toast, focus = '' })
             </div>
           )}
           <p className="settings-hint"><ShieldCheck size={14} />应用不需要注册账号，也不会把藏书或阅读数据上传到任何服务器。</p>
+        </section>
+
+        <section className="panel settings-card mobile-entry-card">
+          <SectionHead title="手机扫码录入" subtitle="用手机相机扫书背条形码，比电脑摄像头和扫码枪都方便" />
+          <div className="settings-action-row">
+            <span className="sa-icon tone-clay"><Smartphone size={20} /></span>
+            <div>
+              <strong>在同一 WiFi 下用手机录入图书</strong>
+              <p>扫一下书背 ISBN 立即查重，自动从 NeoDB / Open Library / Google Books 补全书目，还可手动补充作者国家与年代、丛书系列、购置档案等深度信息。数据直接保存在这台电脑，不经过云端。</p>
+            </div>
+            <button type="button" className="btn btn-primary btn-sm" onClick={onMobilePair}><QrCode size={15} />查看二维码与配对码</button>
+          </div>
         </section>
 
         <section className="panel settings-card">
@@ -188,7 +200,7 @@ export default function Settings({ overview, refresh, bump, toast, focus = '' })
               <span className="sa-icon tone-blue"><Upload size={20} /></span>
               <div>
                 <strong>导入藏书（CSV）</strong>
-                <p>必须包含「书名」列；可选列：作者、译者、ISBN、出版社、出版日期、页数、价格、装帧、丛书、语言、分类、位置、标签、简介、封面链接。已有相同 ISBN 的书会自动跳过。</p>
+                <p>必须包含「书名」列；可选列：作者、作者国家、作者年代、作者生年、作者卒年、译者、ISBN、出版社、出版日期、页数、字数、定价数值、实付金额、购买渠道、装帧、丛书、系列序号、语言、分类、位置、标签、简介、备注、封面链接。已有相同 ISBN 的书会自动跳过。</p>
               </div>
               <div className="sa-actions-col">
                 <input ref={csvInputRef} type="file" accept=".csv,text/csv" hidden onChange={onCsvFile} />
@@ -242,7 +254,7 @@ export default function Settings({ overview, refresh, bump, toast, focus = '' })
         <section className="panel settings-card about-card">
           <SectionHead title="关于家藏书架" subtitle="本地优先的家庭图书馆与阅读记录桌面应用" />
           <div className="about-grid">
-            <div><span>版本</span><strong>v{overview?.version || '1.1.0'}</strong></div>
+            <div><span>版本</span><strong>v{overview?.version || '1.2.0'}</strong></div>
             <div><span>技术栈</span><strong>Electron · React · Node.js · SQLite</strong></div>
             <div><span>开源许可</span><strong>AGPL-3.0</strong></div>
             <div><span>项目主页</span><a href="https://github.com/xudewu/family-library" target="_blank" rel="noreferrer">github.com/xudewu/family-library<ExternalLink size={13} /></a></div>

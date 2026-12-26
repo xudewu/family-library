@@ -154,7 +154,7 @@ test('v1.1 读书计划、周期目标、里程碑、复盘 upsert 与备份 v2 
     // 备份 v2 包含计划、里程碑、复盘和设置；恢复后完整还原
     await s.put('/api/settings', { familyName: '计划之家改' });
     const backup = (await s.get('/api/export/backup')).data;
-    assert.equal(backup.version, 2);
+    assert.equal(backup.version, 3);
     assert.ok(Array.isArray(backup.plans) && backup.plans.length >= 4);
     assert.ok(Array.isArray(backup.milestones) && backup.milestones.length === 1);
     assert.ok(Array.isArray(backup.reviews) && backup.reviews.length === 2);

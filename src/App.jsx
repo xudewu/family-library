@@ -7,6 +7,7 @@ import BookFormModal from './components/BookFormModal.jsx';
 import { LogSessionModal, StartReadingModal } from './components/ReadingModals.jsx';
 import ReviewModal from './components/ReviewModal.jsx';
 import FocusTimer from './components/FocusTimer.jsx';
+import MobilePairModal from './components/MobilePairModal.jsx';
 import { Spinner } from './components/ui.jsx';
 import Home from './pages/Home.jsx';
 import Books from './pages/Books.jsx';
@@ -29,6 +30,7 @@ export default function App() {
   const [startState, setStartState] = useState({ open: false, book: null, defaultReaderId: null });
   const [logState, setLogState] = useState({ open: false, reading: null, readingId: null, session: null, initial: null });
   const [reviewState, setReviewState] = useState({ open: false, reading: null, readingId: null });
+  const [mobilePairOpen, setMobilePairOpen] = useState(false);
   const [toastState, setToastState] = useState(null);
   const toastTimer = useRef(null);
 
@@ -137,6 +139,7 @@ export default function App() {
         {route.name === 'home' && (
           <Home
             overview={overview} navigate={navigate} onAdd={openAdd} onStartReading={openStart} onLog={openLog} onReview={openReview} bump={bump}
+            onMobilePair={() => setMobilePairOpen(true)}
           />
         )}
         {route.name === 'books' && (
@@ -170,7 +173,7 @@ export default function App() {
           <Readers readers={readers} navigate={navigate} bump={bump} toast={showToast} dataVersion={dataVersion} onLog={openLog} />
         )}
         {route.name === 'settings' && (
-          <Settings overview={overview} refresh={refresh} bump={bump} toast={showToast} focus={route.focus || ''} />
+          <Settings overview={overview} refresh={refresh} bump={bump} toast={showToast} focus={route.focus || ''} onMobilePair={() => setMobilePairOpen(true)} />
         )}
       </main>
 
@@ -219,6 +222,13 @@ export default function App() {
         onClose={() => setReviewState((s) => ({ ...s, open: false }))}
         onSaved={() => bump()}
         toast={showToast}
+      />
+
+      <MobilePairModal
+        open={mobilePairOpen}
+        onClose={() => setMobilePairOpen(false)}
+        toast={showToast}
+        onRefresh={bump}
       />
 
       {toastState && (

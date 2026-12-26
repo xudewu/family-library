@@ -60,7 +60,7 @@ test('v1 老数据库无损迁移到 v2（表结构、数据、外键与 CHECK �
 
   // 用 openDatabase 触发迁移
   const db = openDatabase(dir);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'family_name'").get().value, '老书房');
   const r7 = db.prepare('SELECT * FROM readings WHERE id = 7').get();
@@ -76,6 +76,9 @@ test('v1 老数据库无损迁移到 v2（表结构、数据、外键与 CHECK �
   assert.equal(db.prepare('SELECT list_price FROM books WHERE id = 2').get().list_price, 58);
   assert.equal(db.prepare('SELECT shelf_state FROM books WHERE id = 1').get().shelf_state, 'shelf');
   assert.equal(db.prepare('SELECT copy_count FROM books WHERE id = 1').get().copy_count, 1);
+  // v3 深度书目字段默认值齐全
+  const b1 = db.prepare('SELECT orig_title, author_country, author_era, author_birth, author_death, series_no, notes FROM books WHERE id = 1').get();
+  assert.deepEqual({ ...b1 }, { orig_title: '', author_country: '', author_era: '', author_birth: '', author_death: '', series_no: '', notes: '' });
 
   // 外键行为在重建表后依然有效：新状态 abandoned 可写，删书级联删阅读
   db.prepare("UPDATE readings SET status = 'abandoned', review = '不读了', abandoned_at = '2026-01-01' WHERE id = 7").run();

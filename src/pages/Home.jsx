@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, BookOpen, Clock, Library, NotebookPen, Plus, Quote, ScanBarcode, Search, Sparkles, Users, Flame, CalendarClock, ClipboardCheck, Timer, Heart, AlertTriangle } from 'lucide-react';
+import { ArrowRight, BookOpen, Clock, Library, NotebookPen, Plus, Quote, ScanBarcode, Search, Sparkles, Users, Flame, CalendarClock, ClipboardCheck, Timer, Heart, AlertTriangle, Smartphone } from 'lucide-react';
 import { api } from '../api.js';
 import { Avatar, BookCover, EmptyState, ProgressBar, SectionHead, StatusBadge, Stars } from '../components/ui.jsx';
 import { triggerTimerStart } from '../components/FocusTimer.jsx';
 import { fmtDate, formatHours, formatMinutes, greeting, relativeDate, todayStr, PACE_LABEL } from '../utils.js';
 
-export default function Home({ overview, navigate, onAdd, onStartReading, onLog, onReview, bump }) {
+export default function Home({ overview, navigate, onAdd, onStartReading, onLog, onReview, bump, onMobilePair }) {
   if (!overview) return null;
   const { stats, readers, currentlyReading, recentNotes, recentBooks, featuredBooks, familyName } = overview;
   const today = todayStr();
@@ -43,6 +43,7 @@ export default function Home({ overview, navigate, onAdd, onStartReading, onLog,
         </div>
         <div className="home-top-actions">
           <button type="button" className="search-pill" onClick={() => navigate('books')}><Search size={16} /><span>在藏书中搜索…</span></button>
+          <button type="button" className="btn btn-outline" onClick={onMobilePair}><Smartphone size={17} />手机扫码录入</button>
           <button type="button" className="btn btn-primary" onClick={onAdd}><ScanBarcode size={17} />扫码添书</button>
         </div>
       </header>
@@ -51,7 +52,7 @@ export default function Home({ overview, navigate, onAdd, onStartReading, onLog,
         <div className="hero-copy">
           <span className="hero-kicker"><Sparkles size={14} /> 今日书房</span>
           <h2>把一家人的阅读，<br />收进一座书房。</h2>
-          <p>扫一下书背的条形码，让每一本书都有完整的记录；把每次翻开书的时间、进度与感想留下来，慢慢看见一家人的阅读轨迹。</p>
+          <p>用手机扫一下书背的条形码，自动查重、补全书目并记下完整档案；把每次翻开书的时间、进度与感想留下来，慢慢看见一家人的阅读轨迹。</p>
           <div className="hero-actions">
             <button type="button" className="btn btn-cream" onClick={onAdd}><Plus size={17} />添加图书</button>
             <button type="button" className="btn btn-hero-ghost" onClick={() => onLog({})}><BookOpen size={17} />记录一次阅读</button>

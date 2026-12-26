@@ -46,7 +46,12 @@ CREATE TABLE IF NOT EXISTS books (
   isbn TEXT UNIQUE,
   title TEXT NOT NULL,
   subtitle TEXT NOT NULL DEFAULT '',
+  orig_title TEXT NOT NULL DEFAULT '',
   authors TEXT NOT NULL DEFAULT '',
+  author_country TEXT NOT NULL DEFAULT '',
+  author_era TEXT NOT NULL DEFAULT '',
+  author_birth TEXT NOT NULL DEFAULT '',
+  author_death TEXT NOT NULL DEFAULT '',
   translators TEXT NOT NULL DEFAULT '',
   publisher TEXT NOT NULL DEFAULT '',
   publish_place TEXT NOT NULL DEFAULT '',
@@ -61,6 +66,7 @@ CREATE TABLE IF NOT EXISTS books (
   currency TEXT NOT NULL DEFAULT 'CNY',
   binding TEXT NOT NULL DEFAULT '',
   series TEXT NOT NULL DEFAULT '',
+  series_no TEXT NOT NULL DEFAULT '',
   language TEXT NOT NULL DEFAULT '',
   category TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '',
@@ -77,6 +83,7 @@ CREATE TABLE IF NOT EXISTS books (
   source_url TEXT NOT NULL DEFAULT '',
   external_rating REAL,
   external_rating_count INTEGER,
+  notes TEXT NOT NULL DEFAULT '',
   extra TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -231,6 +238,14 @@ function runMigrations(db) {
     ['copy_count', 'copy_count INTEGER NOT NULL DEFAULT 1'],
     ['age_min', 'age_min INTEGER'],
     ['age_max', 'age_max INTEGER'],
+    // v3 深度书目字段（作者国家/年代、系列序号、原著名、私人备注）
+    ['orig_title', "orig_title TEXT NOT NULL DEFAULT ''"],
+    ['author_country', "author_country TEXT NOT NULL DEFAULT ''"],
+    ['author_era', "author_era TEXT NOT NULL DEFAULT ''"],
+    ['author_birth', "author_birth TEXT NOT NULL DEFAULT ''"],
+    ['author_death', "author_death TEXT NOT NULL DEFAULT ''"],
+    ['series_no', "series_no TEXT NOT NULL DEFAULT ''"],
+    ['notes', "notes TEXT NOT NULL DEFAULT ''"],
   ];
   for (const [name, ddl] of bookCols) ensureColumn(db, 'books', name, ddl);
 
@@ -289,7 +304,7 @@ function runMigrations(db) {
     CREATE INDEX IF NOT EXISTS idx_milestones_reader ON milestones(reader_id, date);
     CREATE INDEX IF NOT EXISTS idx_reviews_range ON reviews(start_date, end_date);
   `);
-  db.exec('PRAGMA user_version = 2');
+  db.exec('PRAGMA user_version = 3');
 }
 
 function openDatabase(dataDir) {

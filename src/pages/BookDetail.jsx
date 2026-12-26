@@ -153,6 +153,7 @@ export default function BookDetail({ bookId, readers, navigate, bump, toast, dat
   const readings = book.readings || [];
   const uniqueReaders = book.readers || [];
   const extraTags = Array.isArray(book.extra?.tags) ? book.extra.tags.filter((t) => !book.tags.includes(t)) : [];
+  const authorPeriod = [book.author_era, book.author_birth ? `生 ${book.author_birth}` : '', book.author_death ? `卒 ${book.author_death}` : ''].filter(Boolean).join(' · ');
   const metaItems = [
     ['出版社', book.publisher || '—'],
     ['出版日期', book.published_date || '—'],
@@ -160,7 +161,11 @@ export default function BookDetail({ bookId, readers, navigate, bump, toast, dat
     ['字数', formatWordCount(book.word_count) || '—'],
     ['定价', book.list_price != null ? formatMoney(book.list_price, book.currency) : (book.price || '—')],
     ['装帧', book.binding || '—'],
+    ['原著名', book.orig_title || '—'],
+    ['作者国家 / 地区', book.author_country || '—'],
+    ['作者年代', authorPeriod || '—'],
     ['丛书', book.series || '—'],
+    ['系列序号', book.series_no || '—'],
     ['语言', book.language || '—'],
     ['ISBN', book.isbn_formatted || '—'],
     ['馆藏位置', book.location || '未设置'],
@@ -214,6 +219,7 @@ export default function BookDetail({ bookId, readers, navigate, bump, toast, dat
             )}
           </div>
           <p className={`detail-desc ${book.description ? '' : 'muted'}`}>{book.description || '这本书还没有内容简介。可以点击「编辑图书」补充，或「更新元数据」再查一次。'}</p>
+          {book.notes && <p className="detail-private-note"><strong>私人备注</strong>{book.notes}</p>}
           {(book.tags.length > 0 || extraTags.length > 0) && (
             <div className="detail-tags">
               {book.tags.map((t) => <span key={t} className="tag-chip"># {t}</span>)}

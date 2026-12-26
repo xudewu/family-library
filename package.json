@@ -1,7 +1,7 @@
 {
   "name": "family-shelf",
   "productName": "家藏书架",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "家藏书架 — 为家庭打造的本地优先图书馆与阅读记录桌面应用",
   "main": "electron/main.cjs",
   "author": "xudewu",
@@ -16,6 +16,7 @@
     "test": "node --test tests/*.test.cjs",
     "test:e2e": "node scripts/e2e.cjs",
     "test:e2e:v11": "node scripts/e2e-v11.cjs",
+    "test:e2e:mobile": "node scripts/e2e-mobile.cjs",
     "icons": "node scripts/make-icons.cjs",
     "dist": "npm run build:web && electron-builder --win nsis --x64",
     "pack": "npm run build:web && electron-builder --dir"
@@ -24,20 +25,21 @@
     "express": "^4.21.2"
   },
   "devDependencies": {
+    "@fontsource/noto-sans-sc": "^5.3.2",
+    "@fontsource/noto-serif-sc": "^5.3.2",
     "@vitejs/plugin-react": "^5.0.0",
+    "@zxing/browser": "^0.2.0",
+    "@zxing/library": "^0.23.0",
     "concurrently": "^9.1.2",
     "electron": "45.8.2",
     "electron-builder": "^26.18.0",
-    "playwright-core": "^1.50.0",
-    "sharp": "^0.34.0",
-    "vite": "^7.0.0",
-    "@fontsource/noto-sans-sc": "^5.3.2",
-    "@fontsource/noto-serif-sc": "^5.3.2",
-    "@zxing/browser": "^0.2.0",
-    "@zxing/library": "^0.23.0",
     "lucide-react": "^0.468.0",
+    "playwright-core": "^1.50.0",
+    "qrcode": "^1.5.4",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "sharp": "^0.34.0",
+    "vite": "^7.0.0"
   },
   "build": {
     "appId": "com.xudewu.familyshelf",
