@@ -154,7 +154,7 @@ test('元数据查询接口、已存在标记与更新元数据', async () => {
       await s2.post('/api/books', { title: '查不到的书', isbn: '9780306406157' });
       const r2 = await s2.post('/api/books/1/refresh-metadata');
       assert.equal(r2.status, 404);
-      assert.equal(r2.data.providers.length, 3);
+      assert.equal(r2.data.providers.length, 4);
     } finally { await s2.close(); }
   } finally { await s.close(); }
 });

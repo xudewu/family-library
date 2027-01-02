@@ -26,7 +26,7 @@ function step(name) {
 }
 
 async function launch() {
-  const app = await electron.launch({ args: ['.'], cwd: ROOT, env: { ...process.env, FAMILY_SHELF_DATA: dataDir, FAMILY_SHELF_PDF_PATH: pdfPath }, timeout: 60000 });
+  const app = await electron.launch({ args: ['.'], cwd: ROOT, env: { ...process.env, FAMILY_SHELF_DATA: dataDir, FAMILY_SHELF_PDF_PATH: pdfPath, FAMILY_SHELF_HIDE_WINDOW: '1', FAMILY_SHELF_NO_UPDATE_CHECK: '1' }, timeout: 60000 });
   const page = await app.firstWindow({ timeout: 30000 });
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
@@ -99,6 +99,10 @@ async function field(page, label) {
     assert.match(metaText, /书房/);
     const coverImg = page.locator('.detail-cover img');
     await coverImg.waitFor();
+    await page.waitForFunction(() => {
+      const img = document.querySelector('.detail-cover img');
+      return img && img.complete && img.naturalWidth > 0;
+    }, { timeout: 10000 }).catch(() => {});
     const coverOk = await coverImg.evaluate((img) => img.complete && img.naturalWidth > 0);
     assert.equal(coverOk, true, '无封面时应显示服务端自动生成的 SVG 封面');
     step('藏书：手动录入图书，完整书目信息与自动生成封面');
@@ -227,6 +231,7 @@ async function field(page, label) {
 
     await page.locator('.analytics-controls .reader-chips button', { hasText: '小雅' }).click();
     await page.locator('.report-head h2').filter({ hasText: '小雅的阅读报告' }).waitFor();
+    await page.locator('.insights-panel').filter({ hasText: /这段时间还没有阅读记录/ }).waitFor({ timeout: 10000 });
     assert.match(await page.locator('.insights-panel').innerText(), /这段时间还没有阅读记录/);
     step('阅读分析（无记录读者）：给出温和的空状态提示');
 

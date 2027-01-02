@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ScanBarcode, Search, PenLine, Camera, CameraOff, ImagePlus, X, ArrowLeft, BookPlus, CheckCircle2, AlertCircle, RefreshCw, Upload, Link as LinkIcon, Sparkles, Plus,
 } from 'lucide-react';
-import { BrowserMultiFormatReader } from '@zxing/browser';
 import { api, qs, fileToDataUrl } from '../api.js';
 import { Modal, Spinner, BookCover, ProviderPills, Field, Tag } from './ui.jsx';
 import { sourceLabel, OWNERSHIP_LABEL, SHELF_STATE_LABEL, PURCHASE_CHANNELS, formatMoney } from '../utils.js';
@@ -196,7 +195,7 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
         }
         const d = toDraft(res.book);
         d.isbn = res.isbn || d.isbn;
-        d.source = res.book.source || 'neodb';
+        d.source = res.book.source || 'douban';
         d.extra = res.book.extra || {};
         setDraft(d);
         setCoverPreview(res.book.cover_url || '');
@@ -206,7 +205,7 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
         setView('form');
         setFormError('');
       } else {
-        setNotFound({ message: '三个来源都没有查到这本书的完整信息。可以手动补充，或换个 ISBN 再试。', isbn: res.isbn, providers: res.providers || [] });
+        setNotFound({ message: '各来源都没有查到这本书的完整信息。可以手动补充，或换个 ISBN 再试。', isbn: res.isbn, providers: res.providers || [] });
       }
     } catch (err) {
       setNotFound({ message: err.message || '查询失败，请稍后再试', providers: err.data?.providers || [] });
@@ -225,21 +224,56 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
     }
     stopScan();
     try {
-      const reader = readerRef.current || new BrowserMultiFormatReader();
-      readerRef.current = reader;
       setScanning(true);
       const targetId = preferredId || deviceId || undefined;
-      const controls = await reader.decodeFromVideoDevice(targetId, videoRef.current, (result) => {
-        if (result) {
-          const text = result.getText();
-          try { controlsRef.current?.stop(); } catch { /* ignore */ }
-          controlsRef.current = null;
-          setScanning(false);
-          setIsbnInput(text);
-          lookupRef.current?.(text);
-        }
-      });
-      controlsRef.current = controls;
+      const onCode = (text) => {
+        try { controlsRef.current?.stop(); } catch { /* ignore */ }
+        controlsRef.current = null;
+        setScanning(false);
+        setIsbnInput(text);
+        lookupRef.current?.(text);
+      };
+      // 桌面端 Chromium 优先用原生 BarcodeDetector（零额外 JS）；不支持时按需动态加载 ZXing
+      const Native = typeof window !== 'undefined' ? window.BarcodeDetector : null;
+      let native = null;
+      if (Native && typeof Native.getSupportedFormats === 'function') {
+        try {
+          const fmts = await Native.getSupportedFormats();
+          if (fmts.includes('ean_13')) native = new Native({ formats: ['ean_13', 'ean_8', 'upc_a'] });
+        } catch { /* 回退 ZXing */ }
+      }
+      if (native) {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: targetId ? { deviceId: { exact: targetId } } : { facingMode: 'environment' },
+        });
+        const video = videoRef.current;
+        video.srcObject = stream;
+        await video.play();
+        let alive = true;
+        let rafId = 0;
+        const tick = async () => {
+          if (!alive) return;
+          try {
+            const codes = await native.detect(video);
+            if (codes && codes.length) {
+              alive = false;
+              onCode(codes[0].rawValue);
+              return;
+            }
+          } catch { /* 单帧失败继续 */ }
+          if (alive) rafId = requestAnimationFrame(tick);
+        };
+        rafId = requestAnimationFrame(tick);
+        controlsRef.current = { stop: () => { alive = false; cancelAnimationFrame(rafId); stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; } };
+      } else {
+        const { BrowserMultiFormatReader } = await import('@zxing/browser');
+        const reader = readerRef.current || new BrowserMultiFormatReader();
+        readerRef.current = reader;
+        const controls = await reader.decodeFromVideoDevice(targetId, videoRef.current, (result) => {
+          if (result) onCode(result.getText());
+        });
+        controlsRef.current = controls;
+      }
       try {
         const list = await navigator.mediaDevices.enumerateDevices();
         const cams = list.filter((d) => d.kind === 'videoinput');
@@ -526,7 +560,7 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
             {lookupLoading && (
               <div className="lookup-loading">
                 <Spinner size={18} />
-                <div><strong>正在查找图书信息…</strong><span>同时查询 NeoDB、Open Library 与 Google Books，通常需要几秒钟</span></div>
+                <div><strong>正在查找图书信息…</strong><span>同时查询豆瓣读书、NeoDB、Open Library 与 Google Books，通常几秒内完成</span></div>
               </div>
             )}
             {providers.length > 0 && <ProviderPills providers={providers} />}
@@ -555,7 +589,7 @@ export default function BookFormModal({ open, onClose, onSaved, editBook = null,
             <input autoFocus placeholder="输入书名、作者，或 ISBN…" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
             <button type="submit" className="btn btn-primary" disabled={searchLoading || !searchQuery.trim()}>{searchLoading ? <Spinner size={16} /> : null}{searchLoading ? '搜索中…' : '搜索'}</button>
           </form>
-          {searchLoading && <div className="lookup-loading"><Spinner size={18} /><div><strong>正在翻找书目…</strong><span>NeoDB · Open Library · Google Books</span></div></div>}
+          {searchLoading && <div className="lookup-loading"><Spinner size={18} /><div><strong>正在翻找书目…</strong><span>豆瓣读书 · NeoDB · Open Library · Google Books</span></div></div>}
           {!searchLoading && searchResults && (
             <>
               <div className="search-meta">

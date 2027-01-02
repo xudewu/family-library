@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const { app, BrowserWindow, Menu, ipcMain, shell, session, dialog } = require('electron');
 const { createApp } = require('../server/app.cjs');
 const { lanUrlFor } = require('../server/mobile.cjs');
+const U = require('../server/updater.cjs');
+const P = require('../server/update-patch.cjs');
 
 const isDev = !app.isPackaged;
 
@@ -13,6 +15,142 @@ let httpServer = null;
 let serverInfo = null;
 let db = null;
 let createdApp = null;
+let updateQuitKind = '';
+
+const updateState = {
+  checking: false,
+  downloading: false,
+  progress: null,
+  lastCheck: '',
+  lastError: '',
+  target: null,
+  download: null,
+  runner: null,
+};
+
+function updateRuntime() {
+  const resourcesDir = isDev ? '' : path.dirname(app.getAppPath());
+  const appAsarPath = resourcesDir ? path.join(resourcesDir, 'app.asar') : '';
+  let depsSignature = '';
+  try { depsSignature = P.computeDepsSignature(require('../package.json').dependencies); } catch (_) {}
+  return {
+    currentVersion: app.getVersion(),
+    electronVersion: process.versions.electron,
+    depsSignature,
+    resourcesDir,
+    appAsarPath,
+    exePath: process.execPath,
+    installProbe: resourcesDir ? P.probeInstallDir({ resourcesDir, appAsarPath }) : { ok: false, reason: 'dev-mode' },
+  };
+}
+
+function publicUpdateState() {
+  return {
+    checking: updateState.checking,
+    downloading: updateState.downloading,
+    progress: updateState.progress,
+    lastCheck: updateState.lastCheck,
+    lastError: updateState.lastError,
+    target: updateState.target,
+    downloadKind: updateState.download?.kind || '',
+  };
+}
+
+function emitUpdate(type, extra = {}) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try { mainWindow.webContents.send('update:event', { type, state: publicUpdateState(), ...extra }); } catch (_) {}
+}
+
+async function doCheck({ quiet = false } = {}) {
+  if (updateState.checking) return updateState.target;
+  if (updateState.downloading) return updateState.target;
+  updateState.checking = true;
+  updateState.lastError = '';
+  emitUpdate('checking');
+  const runner = U.createCurlRunner();
+  updateState.runner = runner;
+  try {
+    const settings = U.getUpdateSettings(db);
+    const target = await U.checkForUpdate({
+      currentVersion: app.getVersion(),
+      net: settings.net,
+      runtime: updateRuntime(),
+      curlImpl: runner.curlImpl,
+    });
+    updateState.target = target;
+    updateState.lastCheck = new Date().toISOString();
+    emitUpdate('checked', { target });
+    return target;
+  } catch (err) {
+    updateState.lastError = err?.message || '检查更新失败';
+    emitUpdate('error', { message: updateState.lastError });
+    if (!quiet) throw err;
+    return null;
+  } finally {
+    updateState.checking = false;
+    updateState.runner = null;
+    emitUpdate('idle');
+  }
+}
+
+async function doDownload() {
+  if (updateState.checking || updateState.downloading) throw new Error('正在检查或下载更新，请稍候');
+  const target = updateState.target || await doCheck({ quiet: false });
+  if (!target?.hasUpdate) return { ok: false, alreadyLatest: true };
+  updateState.downloading = true;
+  updateState.lastError = '';
+  updateState.progress = { phase: 'prepare', percent: 0, label: '正在准备下载…' };
+  const runner = U.createCurlRunner();
+  updateState.runner = runner;
+  emitUpdate('downloading');
+  let download = null;
+  try {
+    const settings = U.getUpdateSettings(db);
+    download = await U.downloadUpdate({
+      target,
+      net: settings.net,
+      curlImpl: runner.curlImpl,
+      onProgress: (p) => {
+        updateState.progress = p;
+        emitUpdate('progress', p);
+      },
+    });
+    updateState.download = download;
+    updateState.progress = null;
+    emitUpdate('downloaded', { kind: download.kind });
+    return { ok: true, kind: download.kind, size: download.size || 0 };
+  } catch (err) {
+    U.cleanupTempDir(download?.tempDir);
+    updateState.download = null;
+    updateState.lastError = runner.canceled ? '已取消更新下载' : (err?.message || '下载更新失败');
+    emitUpdate('error', { message: updateState.lastError });
+    throw err;
+  } finally {
+    updateState.downloading = false;
+    updateState.runner = null;
+    updateState.progress = null;
+    emitUpdate('idle');
+  }
+}
+
+async function doInstall() {
+  if (!updateState.download) throw new Error('请先下载更新包');
+  // 端到端测试可跳过真实拉起安装器，只验证下载、校验与安装触发链路
+  if (process.env.FAMILY_SHELF_UPDATE_MOCK_INSTALL === '1') {
+    emitUpdate('installing', { kind: updateState.download.kind, mock: true });
+    return { ok: true, kind: updateState.download.kind, restarting: false, mock: true };
+  }
+  const res = await U.installUpdate({
+    download: updateState.download,
+    runtime: updateRuntime(),
+    quit: (kind) => {
+      updateQuitKind = kind;
+      app.quit();
+    },
+  });
+  emitUpdate('installing', { kind: res.kind });
+  return res;
+}
 
 function dataDirectory() {
   if (process.env.FAMILY_SHELF_DATA) return path.resolve(process.env.FAMILY_SHELF_DATA);
@@ -62,7 +200,10 @@ function createWindow() {
       spellcheck: false,
     },
   });
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  // 自动化测试可设置 FAMILY_SHELF_HIDE_WINDOW=1 隐藏主窗口，生产默认照常显示
+  mainWindow.once('ready-to-show', () => {
+    if (process.env.FAMILY_SHELF_HIDE_WINDOW !== '1') mainWindow.show();
+  });
   mainWindow.on('closed', () => { mainWindow = null; });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -147,7 +288,27 @@ if (!gotLock) {
       }
     });
 
+    ipcMain.handle('update:state', () => publicUpdateState());
+    ipcMain.handle('update:settings', () => U.getUpdateSettings(db));
+    ipcMain.handle('update:set-settings', (event, body) => {
+      const saved = U.setUpdateSettings(db, body || {});
+      if (saved.autoCheck && !updateState.lastCheck) setTimeout(() => doCheck({ quiet: true }), 1500);
+      return saved;
+    });
+    ipcMain.handle('update:check', () => doCheck({ quiet: false }));
+    ipcMain.handle('update:download', () => doDownload());
+    ipcMain.handle('update:install', () => doInstall());
+    ipcMain.handle('update:cancel', () => {
+      updateState.runner?.cancel();
+      return { ok: true };
+    });
+
     createWindow();
+
+    // 启动时静默检查更新（非阻塞、失败不打扰用户）；测试环境可通过环境变量关闭
+    if (process.env.FAMILY_SHELF_NO_UPDATE_CHECK !== '1' && U.getUpdateSettings(db).autoCheck) {
+      setTimeout(() => doCheck({ quiet: true }), 6000);
+    }
   });
 
   app.on('window-all-closed', () => {
@@ -155,6 +316,10 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
+    try { updateState.runner?.cancel(); } catch { /* ignore */ }
+    if (updateQuitKind === 'patch' && updateState.download) {
+      try { U.cleanupTempDir(updateState.download.tempDir); } catch { /* ignore */ }
+    }
     try { createdApp?.app?.locals?.backupManager?.close(); } catch { /* ignore */ }
     try { if (httpServer) httpServer.close(); } catch { /* ignore */ }
     try { if (db) db.close(); } catch { /* ignore */ }

@@ -6,7 +6,7 @@
   <p>
     <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-1f3a33" />
     <img alt="electron" src="https://img.shields.io/badge/Electron-45-2f6b5e" />
-    <img alt="tests" src="https://img.shields.io/badge/tests-26%20unit%2Fapi%20%2B%2043%20e2e-c99a4b" />
+    <img alt="tests" src="https://img.shields.io/badge/tests-38%20unit%2Fapi%20%2B%2048%20e2e-c99a4b" />
     <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-b4532a" />
   </p>
 </div>
@@ -17,7 +17,7 @@
 
 **家藏书架**是一款可以安装在 Windows 电脑上的家庭图书馆管理软件。它把三件事放在同一个地方：
 
-1. **用手机扫条形码录书，把一本书记得足够深** —— 电脑摄像头扫码不方便？在桌面打开「手机扫码录入」二维码，手机连同一 WiFi 扫一下即可用自带相机连续扫书背 ISBN；扫到先查重（已收录会提醒并可加复本），再联网从 NeoDB、Open Library、Google Books 合并出版社、封面、作者、出版日期、页数、定价、装帧、丛书、简介与评分，并可手动补充原著名、作者国家 / 年代 / 生卒、系列序号、字数、定价（码洋）、实付（实洋）、折扣、购买日期、购买渠道、适读年龄与私人备注；区分「在架藏书 / 想读清单 / 已归档」，一屏盘点未读库存与消化率。
+1. **用手机扫条形码录书，把一本书记得足够深** —— 电脑摄像头扫码不方便？在桌面打开「手机扫码录入」二维码，手机连同一 WiFi 扫一下即可用自带相机连续扫书背 ISBN；扫到先查重（已收录会提醒并可加复本），再联网从豆瓣读书、NeoDB、Open Library、Google Books 合并出版社、封面、作者、出版日期、页数、定价、装帧、丛书、简介与评分，并可手动补充原著名、作者国家 / 年代 / 生卒、系列序号、字数、定价（码洋）、实付（实洋）、折扣、购买日期、购买渠道、适读年龄与私人备注；区分「在架藏书 / 想读清单 / 已归档」，一屏盘点未读库存与消化率。
 2. **谁在什么时候读了什么、读得怎样** —— 每位家人都可以有自己的阅读记录与重读轨迹，支持「自主阅读 / 亲子共读·伴读 / 听有声书」与陪伴搭档、悬浮专注计时器、暂停与弃读；读完可独立写「整本读后感与评分」，不生成虚假时长。
 3. **接下来读什么、成长了多少、读出了什么规律** —— 用「限期计划 + 待读队列 + 周期目标」安排接下来要读的书；在「阅读历程与成长档案」里看到自己和孩子的年度书架、阅读方式演变与里程碑时间轴；定期用「周期复盘」一键生成数据草稿做总结；在「阅读规律报告」里看时长趋势、阅读次数、时段偏好与书目排行，并导出 PDF。
 
@@ -71,7 +71,7 @@
 
 - **手机扫码录入（v1.2 推荐）**：桌面首页点击「手机扫码录入」显示二维码与 6 位配对码，手机连同一家庭 WiFi 扫码打开竖屏录入页，用手机后置摄像头连续扫书背 ISBN（无需扫码枪、无需装 App、数据不经过云端）。扫到先按 ISBN 查重，已收录会提示并可加复本；新书联网补全后可用深度表单补充信息，一键加入书架并自动继续扫下一本。配对码仅本机可读写，手机端仅能访问查重与录入白名单接口。
 - **桌面端录入方式**：摄像头扫码、ISBN 直查、书名/作者搜索、手动录入。摄像头扫码使用 `@zxing/browser`；USB / 蓝牙扫码枪把光标放在 ISBN 输入框即可，扫完自动查询。
-- **多来源级联元数据**：同时请求 NeoDB、Open Library、Google Books，各自独立超时，单个来源失败不影响其他来源；按 ISBN 语言选择合并优先级，中文书优先采用 NeoDB 的中文出版社、出版日期、页数、装帧、定价、丛书、简介、标签与封面。
+- **多来源级联元数据**：同时请求豆瓣读书、NeoDB、Open Library、Google Books，各自独立超时，单个来源失败不影响其他来源；按 ISBN 语言选择合并优先级，中文书优先采用中文来源（NeoDB / 豆瓣读书）的出版社、出版日期、页数、装帧、定价、丛书、简介、评分与封面。任一来源先返回结果后最多再等约 0.7 秒即返回，国内网络下不再被境外来源超时拖慢。
 - **封面本地化**：远程封面下载到数据目录的 `covers/`，离线也能查看；下载失败、没有封面或远程不可达时，自动生成一张与书名、作者对应的 SVG 封面；也支持上传本地图片、粘贴封面 URL、移除封面。
 - **重复 ISBN 保护**：同一 ISBN 只收藏一次；扫码或搜索到书架上已有的书时，会直接引导到已有图书，而不是重复建档。若已有自己的书与示例书 ISBN 冲突，示例副本会自动让出 ISBN，不污染真实藏书。
 - **完整书目与购置字段**：书名、副标题、原著名 / 原文书名、作者、作者国家 / 地区、作者年代、作者生年、作者卒年、译者、出版社、出版地、出版日期、页数、字数、定价（码洋）、实付金额（实洋）、币种、购买日期、购买渠道、装帧、丛书 / 系列、系列序号、复本册数、适读年龄区间、语言、分类、ISBN（10/13 位校验与格式化）、馆藏位置、标签、内容简介、私人备注、外部评分、信息来源与添加时间。作者国家 / 年代会依据内置常见作者知识库与 Open Library 作者档案自动补全（可随时手动修改）。
@@ -121,7 +121,8 @@
 - **完全本地**：Node.js 内置 SQLite 单文件数据库 + `covers/` 封面目录，无账号、无遥测、无云同步。
 - **及时自动备份与数据安全（v1.3 新增）**：每次新增或修改记录后约 0.7 秒自动把完整 JSON 快照写入数据目录的 `backups/auto-*.json`（防抖合并连续操作，原子写入 `.tmp → rename`，按设置轮转保留最近 10–200 份）；删除图书、清空全部数据、恢复/导入覆盖等高危操作前，强制立即写一份 `before-*.json` 保护快照，**即使关闭自动备份也会保留**。设置页「及时自动备份与数据安全」可查看记录、开关、调整保留份数、立即备份、下载单份快照，以及一键从保护快照恢复误删数据。文件名严格白名单防路径穿越，所有备份只在本机。
 - **完整备份 / 恢复**：设置页可导出 v4 完整 JSON 备份（含藏书、读者、阅读记录与读后感、场次、计划/队列/目标、里程碑与周期复盘、自定义分类/字段及全部深度字段，向后兼容 v1 / v2 / v3 备份）；恢复前会展示备份规模并二次确认。封面图片位于数据目录的 `covers/`，迁移电脑时请连同数据目录一起复制（JSON 备份保留封面文件名引用）。
-- **老版本无损升级**：从 v1.0.0 升级到 v1.3.0 时自动执行事务式数据库迁移（v1 → v2 新增字段回填与扩展阅读状态约束；v2 → v3 新增作者国家/年代、系列序号、原著名与私人备注；v3 → v4 新增风格、自定义分类、自定义字段与关联表），原有藏书与阅读数据完整保留。
+- **后台检查更新与一键更新（v1.4 新增）**：设置页「检查更新与一键更新」显示当前版本、最新版本、更新说明与来源通道；点击「一键更新」自动选择体积最小的安全方案（满足条件时仅下载几百 KB 的 `app.asar` 增量补丁，否则下载完整安装包），经 HTTP Range 多段并发下载与 SHA512 双重校验后静默安装并重启，全程不触碰 SQLite 藏书数据。可开启启动时静默检查，也可按网络环境选择自动择优 / 直连 / 加速镜像 / 自定义加速前缀与代理；更新设置仅本机可访问，局域网手机端无法改动。
+- **老版本无损升级**：从 v1.0.0 升级到 v1.4.0 时自动执行事务式数据库迁移（v1 → v2 新增字段回填与扩展阅读状态约束；v2 → v3 新增作者国家/年代、系列序号、原著名与私人备注；v3 → v4 新增风格、自定义分类、自定义字段与关联表），原有藏书与阅读数据完整保留。
 - **示例书房**：设置页可随时载入 / 清空示例数据；已有自己的藏书或读者时，不会覆盖你的书房名称。
 - **清空全部数据**：需要输入「清空」两个字确认，之后回到首次启动状态。
 
@@ -129,7 +130,7 @@
 
 ### 下载安装包
 
-前往 [GitHub Releases](https://github.com/xudewu/family-library/releases/latest) 下载 `FamilyShelf-Setup-1.3.0.exe`，双击安装即可：
+前往 [GitHub Releases](https://github.com/xudewu/family-library/releases/latest) 下载 `FamilyShelf-Setup-1.4.0.exe`，双击安装即可；已安装旧版本的用户也可以直接在「设置与数据 → 检查更新与一键更新」中升级：
 
 - 支持 Windows 10 / 11（x64）。
 - 安装向导可选择安装目录，默认创建桌面快捷方式与开始菜单项「家藏书架」；卸载时默认保留个人数据。
@@ -148,14 +149,16 @@
 
 | 来源 | 主要贡献 | 需要 Key | 说明 |
 | --- | --- | --- | --- |
-| [NeoDB](https://neodb.social) | 中文书目的出版社、出版日期、页数、装帧、定价、丛书、简介、标签、评分、封面 | 否 | 中文 ISBN 优先来源；按 ISBN 精确匹配，避免同名书误配 |
+| [豆瓣读书](https://book.douban.com) | 中文书目的出版社、出版时间、页数、装帧、定价、原作名、丛书、译者、简介、评分、封面 | 否 | 中国大陆网络可直接访问；中文 ISBN 与关键词搜索优先使用，也是国内网络下的主要可用来源 |
+| [NeoDB](https://neodb.social) | 中文书目的出版社、出版日期、页数、装帧、定价、丛书、简介、标签、评分、封面 | 否 | 中文 ISBN 同时查询；按 ISBN 精确匹配，避免同名书误配 |
 | [Open Library](https://openlibrary.org) | 出版社、出版地、页数、主题、封面、版本信息 | 否 | Internet Archive 维护的开放图书馆目录 |
 | [Google Books](https://books.google.com) | 简介、页数、分类、评分、封面 | 可选 | 可通过环境变量 `GOOGLE_BOOKS_API_KEY` 配置自己的 Key；无 Key 时可能受公共配额限制 |
 | 自动生成封面 | 标题 + 作者排版封面 | — | 任何来源都拿不到封面时的兜底，离线可用 |
 
 - 查询时只会把 ISBN 或搜索关键词发送给上述服务，不会发送藏书、读者或阅读记录。
-- 三个来源并行查询、各自独立超时（约 7.5 秒）；某个来源超时、限流或不可达时，其余来源的结果照常使用，并在界面上标出每个来源的状态（已匹配 / 未收录 / 请求超时 / 配额用尽等）。
-- 如果所在网络访问境外书目服务较慢，NeoDB 通常仍可用；全部失败时界面会给出明确提示，并可直接「手动补充信息」，不会卡住录入流程。
+- 四个来源并行查询、各自独立超时（约 7.5 秒）；某个来源超时、限流或不可达时，其余来源的结果照常使用，并在界面上标出每个来源的状态（已匹配 / 未收录 / 请求超时 / 配额用尽 / 未等待等）。
+- 一旦某个来源先返回有效结果，最多再等约 0.7 秒收集其他来源，然后立即返回，不会因为境外来源超时而卡住国内网络下的搜索与扫码录入；连续超时的来源会进入 2 分钟冷却期并被直接跳过。
+- 如果所在网络访问境外书目服务较慢，豆瓣读书仍可用；全部失败时界面会给出明确提示，并可直接「手动补充信息」，不会卡住录入流程。
 
 ## 技术架构
 
@@ -163,32 +166,44 @@
 | --- | --- |
 | 桌面壳 | Electron 45（Windows NSIS 安装包，`contextIsolation` + `sandbox` + 禁用 `nodeIntegration`） |
 | 本地服务 | Node.js 内置 `node:sqlite`（SQLite，WAL 模式）+ Express 4，监听随机端口；本机全权访问，家庭局域网仅开放配对码保护的手机录入白名单接口 |
-| 前端 | React 19 + Vite 7 双入口（桌面 `index.html` + 手机竖屏 `mobile.html`）+ 原生 CSS 设计系统 + lucide-react 图标 + 本地打包的 Noto Serif/Sans SC 字体 |
-| 扫码 | `@zxing/browser` 摄像头解码（桌面与手机后置摄像头连续扫码）；USB / 蓝牙扫码枪走键盘输入 |
+| 前端 | React 19 + Vite 7 双入口（桌面 `index.html` + 手机竖屏 `mobile.html`）+ 原生 CSS 设计系统 + lucide-react 图标 + 系统字体栈（零字体分片打包） |
+| 扫码 | 桌面端优先 Chromium 原生 `BarcodeDetector`（零额外 JS），不支持时按需动态加载 `@zxing/browser`；手机端 `@zxing/browser` 后置摄像头连续扫码；USB / 蓝牙扫码枪走键盘输入 |
+| 性能 | 读接口 SQL 下推 + 分页 + 轻量 DTO（只物化当前页）、prepared statement 缓存、ISBN 元数据持久化缓存与并发去重、自动备份在 Worker 线程异步执行（主线程零阻塞） |
 | 图表 | 自绘 SVG 柱状图、环形图、热力图与目标环，不依赖外部图表库或 CDN |
-| 打包 | electron-builder 26 → NSIS（x64，中文安装界面） |
+| 打包 | electron-builder 26 → NSIS（x64，中文安装界面）；裁剪多余语言包、生产依赖外置、`disableAsarIntegrity` 支持 `app.asar` 热替换 |
+| 更新 | GitHub Releases `latest.yml` / `patch.yml` 更新清单；GitHub API 优先的多通道测速 + Range 并发下载 + SHA512 校验 + 增量补丁退出后热替换（失败自动回退完整包） |
 
 ```
-electron/main.cjs        启动本地 Express 服务、创建窗口、PDF 导出与数据目录 IPC
-electron/preload.cjs     通过 contextBridge 暴露最小化桌面能力
+electron/main.cjs        启动本地 Express 服务、创建窗口、PDF 导出、数据目录与检查更新/一键更新 IPC
+electron/preload.cjs     通过 contextBridge 暴露最小化桌面能力（含更新事件订阅）
 server/app.cjs           REST API、CSV/备份导入导出、静态资源与 SPA 回退
 server/db.cjs            SQLite 表结构、字段解析与 v1 -> v2 -> v3 -> v4 无损迁移
 server/taxonomy.cjs      系统分类树/风格/适龄词表、自定义分类与自定义字段读写
-server/backup.cjs        及时自动备份、高危操作保护快照、轮转与恢复
+server/backup.cjs        及时自动备份（Worker 异步落盘）、高危操作同步保护快照、轮转与恢复
+server/backup-payload.cjs  v4 完整 JSON 快照生成（主线程与备份 Worker 共用）
+server/backup-worker.cjs  后台线程只读快照 + 原子写盘，避免阻塞主进程
+server/metadata-cache.cjs ISBN 元数据持久化缓存、负缓存与并发请求去重
+server/updater.cjs       检查更新/一键更新编排、更新设置与临时包清理
+server/update-download.cjs GitHub API 优先的多通道元数据获取、Range 并发下载与 SHA512 校验
+server/update-patch.cjs  增量补丁适用性判据、双重校验与退出后 app.asar 热替换
 server/mobile.cjs        局域网 IP 探测、6 位配对码与手机端白名单鉴权中间件
 server/library-ext.cjs   读书计划/队列/周期目标、藏书盘点与阅读历程/里程碑计算
-server/metadata.cjs      三来源级联查询、字段合并、作者国家/年代补全、封面下载与 SSRF 防护
+server/metadata.cjs      四来源级联查询（豆瓣/NeoDB/Open Library/Google Books）、快速返回与来源熔断、字段合并、作者国家/年代补全、封面下载与 SSRF 防护
 server/analytics.cjs     阅读分析计算与「阅读规律速写」文案生成
 server/demo.cjs          示例书房（9 本书 / 4 位读者 / 25 次阅读 / 160 次场次 / 计划与里程碑）
 server/covers.cjs        SVG 自动封面与示例封面绘制
 src/                     React 桌面页面、组件、图表与设计系统样式
 src/mobile/              手机竖屏扫码录入页（配对、查重、连续扫码与深度表单）
 mobile.html              手机录入页 HTML 入口
-tests/                   Node 内置测试运行器：26 项单元、API、扩展功能、手机鉴权、真实老库迁移与分类/自动备份测试
+tests/                   Node 内置测试运行器：38 项单元、API、扩展功能、手机鉴权、真实老库迁移、元数据缓存、分类/自动备份与更新链路测试
 scripts/e2e.cjs          Playwright 驱动真实 Electron 的 20 项端到端回归验收
 scripts/e2e-v11.cjs      v1.1 新流程 11 组全流程端到端验收与截图
 scripts/e2e-mobile.cjs   v1.2 手机扫码录入 7 组端到端验收与截图
 scripts/e2e-v13.cjs      v1.3 多维分类、自定义字段与及时备份 5 组端到端验收与截图
+scripts/e2e-update.cjs   v1.4 检查更新、一键更新与校验失败 4 组端到端验收与截图
+scripts/e2e-update-patch.cjs 打包版 503 KB 增量补丁更新与双重 SHA512 校验验收
+scripts/after-pack.js    构建期裁剪多余语言包，减小安装包体积
+scripts/build-patch.js   构建期生成 latest.yml、patch.yml 与 app.asar 增量补丁
 ```
 
 **主要数据表**
@@ -201,6 +216,7 @@ scripts/e2e-v13.cjs      v1.3 多维分类、自定义字段与及时备份 5 �
 - `milestones` / `reviews`：家长手记里程碑与按 `(start_date, end_date, reader_id)` 唯一 upsert 的周期复盘。
 - `custom_categories` / `book_categories`：用户自定义分类与书籍的多对多关联（一本书可归入多个自定义分类）。
 - `custom_fields` / `book_field_values`：用户自定义字段定义（文本/数字/日期/下拉）与每本书的字段值。
+- `metadata_cache`：ISBN 元数据查询缓存（正缓存 30 天、未命中负缓存 24 小时；纯附加表，不参与业务备份）。
 - `books.genre` / `books.category`：风格体裁与细分类（系统词表为推荐，保留自由文本兼容历史数据）。
 
 ## 本地开发与测试
@@ -220,7 +236,7 @@ npm run dev:server
 # 单元 / API / 迁移测试（26 个用例，含 v1 老库结构迁移、v1.2 手机鉴权/查重与 v1.3 分类/自动备份）
 npm test
 
-# 端到端验收（20 项，启动真实 Electron 窗口，含 PDF 导出与重启持久化）
+# 端到端验收（20 项，启动真实 Electron，含 PDF 导出与重启持久化；测试时自动隐藏窗口不弹出）
 npm run test:e2e
 
 # v1.1 新流程端到端验收（11 组全流程场景 + 截图）
@@ -238,13 +254,19 @@ npm run icons
 # 生成文档截图（使用示例书房）
 node scripts/shots.cjs
 
+# 性能基准与回归门禁（只读临时数据目录，不触碰真实书房）
+npm run bench          # 100/1000/5000/20000 本各接口延迟与响应体积
+npm run bench:write    # 100 次连续写 P95 与自动备份逐表一致性
+npm run bench:cache    # ISBN 元数据缓存命中率与零网络请求验证
+
 # 打包 Windows 安装程序到 release/
 npm run dist
 ```
 
 说明：
 
-- `npm run build:web` 会先执行 `scripts/clean-dist.cjs` 把旧 `dist/` 移动到 `node_modules/.cache/` 再生成干净产物（避免批量删除字体子集触发安全删除钩子超时），Vite 只输出 `woff2` 字体。生产 `dependencies` 仅含 `express`，其余依赖均在 `devDependencies` 中，因此安装包体积更轻。
+- `npm run build:web` 会先执行 `scripts/clean-dist.cjs` 把旧 `dist/` 移动到 `node_modules/.cache/` 再生成干净产物（避免残留文件锁）；前端使用系统字体栈，零字体分片打包，`dist` 约 1.1 MB。生产 `dependencies` 仅含 `express`，其余依赖均在 `devDependencies` 中，因此安装包体积更轻。
+- 读接口在 SQL 层完成筛选与排序键聚合，仅对当前页物化完整 DTO（默认每页 200 本，可用 `limit`/`offset` 调整）；自动备份在 Worker 线程异步落盘，高危删除前的保护快照仍同步执行以保证数据安全。
 - 国内网络下安装依赖 / 下载 Electron 可使用镜像：`ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/`，npm 可加 `--registry=https://registry.npmmirror.com`。
 - 安装包未签名，本地构建时设置 `CSC_IDENTITY_AUTO_DISCOVERY=false` 可跳过签名查找。
 
@@ -266,7 +288,7 @@ npm run dist
 ## 已知限制
 
 - 安装包目前只提供 Windows x64，且未签名；macOS / Linux 需要自行调整 electron-builder 目标后构建。
-- 在线元数据依赖第三方公开服务的可用性与配额；Google Books 在部分网络环境下可能不可达或无 Key 时配额受限。所有查询失败都可以降级为手动录入，不影响阅读记录与分析。
+- 在线元数据依赖第三方公开服务的可用性与配额；豆瓣读书在中国大陆网络可直接访问，NeoDB / Open Library / Google Books 在部分网络环境下可能不可达或无 Key 时配额受限。所有查询失败都可以降级为手动录入，不影响阅读记录与分析。
 - 摄像头扫码需要系统允许相机权限；条码不清晰、反光或曲面书脊时识别率会下降，可改用扫码枪或手动输入 ISBN。
 - 手机扫码录入需要手机与电脑连接同一局域网（家庭 WiFi）且电脑端允许防火墙入站；首次连接时 Windows 防火墙可能提示「允许访问网络」，选择专用网络允许即可。数据仍只保存在这台电脑，不经过任何云端服务。
 - 作者国家 / 年代自动补全基于内置常见作者知识库与 Open Library 作者档案，覆盖面有限，仅供参考，可在手机或桌面端随时手动修改。
@@ -282,5 +304,5 @@ npm run dist
 ---
 
 <div align="center">
-  <sub>家藏书架 · FamilyShelf v1.3.0 · 为每一个想把一家人的阅读好好收起来的家庭而做</sub>
+  <sub>家藏书架 · FamilyShelf v1.4.0 · 为每一个想把一家人的阅读好好收起来的家庭而做</sub>
 </div>

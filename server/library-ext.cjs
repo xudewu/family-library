@@ -480,7 +480,7 @@ function computeJourney(db, readerId = null) {
            b.pages AS book_pages, b.word_count, b.title AS book_title, b.authors AS book_authors, b.category AS book_category
     FROM sessions s JOIN readings r ON r.id = s.reading_id JOIN books b ON b.id = r.book_id
     WHERE 1=1${allReadersClause} ORDER BY s.date ASC, s.id ASC
-  `).all(...rp);
+  `).all(...(readerId ? rp : []));
 
   const readings = readerId
     ? db.prepare('SELECT * FROM readings WHERE reader_id = ? ORDER BY started_at ASC, id ASC').all(Number(readerId))
@@ -574,23 +574,24 @@ function computeJourney(db, readerId = null) {
   // 重读书目统计
   const byBook = new Map();
   for (const r of readings) {
-    if (!byBook.has(r.book_id)) byBook.set(r.book_id, { reading_ids: [], finished: 0, last_read: '' });
+    if (!byBook.has(r.book_id)) byBook.set(r.book_id, { reading_ids: [], finished: 0, last_read: '', ratings: [] });
     const x = byBook.get(r.book_id);
     x.reading_ids.push(r.id);
     if (r.status === 'finished') x.finished += 1;
+    if (r.rating) x.ratings.push(r.rating);
   }
   const aggByBook = new Map(db.prepare(`
     SELECT r.book_id, COALESCE(SUM(s.minutes),0) AS minutes, MAX(s.date) AS last_read, COUNT(s.id) AS sessions
     FROM sessions s JOIN readings r ON r.id = s.reading_id
     ${readerId ? 'WHERE r.reader_id = ?' : ''} GROUP BY r.book_id
-  `).all(...rp).map((x) => [x.book_id, x]));
+  `).all(...(readerId ? [Number(readerId)] : [])).map((x) => [x.book_id, x]));
 
   const allTouched = [];
   for (const [bid, x] of byBook) {
     const b = bookMap.get(bid);
     if (!b) continue;
     const agg = aggByBook.get(bid) || { minutes: 0, last_read: '', sessions: 0 };
-    const ratings = readings.filter((r) => r.book_id === bid && r.rating).map((r) => r.rating);
+    const ratings = x.ratings;
     allTouched.push({
       book_id: bid, title: b.title, authors: b.authors, category: b.category, pages: b.pages, word_count: b.word_count,
       cover_endpoint: `/api/books/${bid}/cover`, reading_count: x.reading_ids.length, finished_count: x.finished,
@@ -710,9 +711,11 @@ function computeJourney(db, readerId = null) {
     }
   }
 
-  // 三读同一本书
+  // 三读同一本书（用按 book_id 分组的 reading_ids，避免嵌套全表扫描）
+  const readingById = new Map(readings.map((r) => [r.id, r]));
   for (const rb of rereadBooks) {
-    const rlist = readings.filter((r) => r.book_id === rb.book_id).sort((a, b) => a.started_at.localeCompare(b.started_at) || a.id - b.id);
+    const ids = byBook.get(rb.book_id)?.reading_ids || [];
+    const rlist = ids.map((id) => readingById.get(id)).filter(Boolean).sort((a, b) => a.started_at.localeCompare(b.started_at) || a.id - b.id);
     if (rlist.length >= 3) {
       const third = rlist[2];
       auto.push({ uid: `auto-thrice-${rb.book_id}`, source: 'auto', date: third.started_at, title: `第三次翻开《${rb.title}》`, category: 'repeat', icon: 'repeat', text: '真正喜欢的书，值得在成长的不同时期一遍遍重逢。', book_id: rb.book_id, reader_id: third.reader_id });

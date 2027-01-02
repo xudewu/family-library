@@ -54,7 +54,7 @@ async function nav(page, label) {
   fs.mkdirSync(OUT, { recursive: true });
   const app = await electron.launch({
     args: ['.'], cwd: ROOT,
-    env: { ...process.env, FAMILY_SHELF_DATA: dataDir, FAMILY_SHELF_PDF_PATH: reviewPdf },
+    env: { ...process.env, FAMILY_SHELF_DATA: dataDir, FAMILY_SHELF_PDF_PATH: reviewPdf, FAMILY_SHELF_HIDE_WINDOW: '1', FAMILY_SHELF_NO_UPDATE_CHECK: '1' },
     timeout: 60000,
   });
   const page = await app.firstWindow({ timeout: 30000 });
@@ -311,7 +311,7 @@ async function nav(page, label) {
     // 11. 首页停滞/计划联动与 v1.1 版本号
     await nav(page, '设置与数据');
     const settingsText = await page.locator('.settings-grid').innerText();
-    assert.match(settingsText, /v1\.3\.0/);
+    assert.match(settingsText, /v1\.4\.0/);
     await shot(page, '14-settings');
 
     assert.deepEqual(errors, [], `端到端运行期间不应有页面错误：${errors.join('; ')}`);

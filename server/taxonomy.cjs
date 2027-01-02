@@ -63,14 +63,27 @@ function listCustomFields(db) {
   }));
 }
 
-/** 读取每本书的自定义分类 id 与自定义字段值，供 DTO 挂载。 */
-function readBookTaxonomies(db) {
+/** 读取每本书的自定义分类 id 与自定义字段值，供 DTO 挂载；可传 bookIds 限定范围。 */
+function readBookTaxonomies(db, bookIds = null) {
   const cats = new Map();
+  const vals = new Map();
+  if (bookIds) {
+    if (!bookIds.length) return { cats, vals };
+    const ph = bookIds.map(() => '?').join(',');
+    for (const r of db.prepare(`SELECT book_id, category_id FROM book_categories WHERE book_id IN (${ph})`).all(...bookIds)) {
+      if (!cats.has(r.book_id)) cats.set(r.book_id, []);
+      cats.get(r.book_id).push(r.category_id);
+    }
+    for (const r of db.prepare(`SELECT book_id, field_id, value FROM book_field_values WHERE book_id IN (${ph})`).all(...bookIds)) {
+      if (!vals.has(r.book_id)) vals.set(r.book_id, {});
+      vals.get(r.book_id)[r.field_id] = r.value;
+    }
+    return { cats, vals };
+  }
   for (const r of db.prepare('SELECT book_id, category_id FROM book_categories').all()) {
     if (!cats.has(r.book_id)) cats.set(r.book_id, []);
     cats.get(r.book_id).push(r.category_id);
   }
-  const vals = new Map();
   for (const r of db.prepare('SELECT book_id, field_id, value FROM book_field_values').all()) {
     if (!vals.has(r.book_id)) vals.set(r.book_id, {});
     vals.get(r.book_id)[r.field_id] = r.value;

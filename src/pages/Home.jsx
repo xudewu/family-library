@@ -90,7 +90,7 @@ export default function Home({ overview, navigate, onAdd, onStartReading, onLog,
         </div>
         <div className="stat-card">
           <span className="stat-icon tone-gold"><BookOpen size={20} /></span>
-          <div><em>正在阅读</em><strong>{stats.readingNow}<small>本</small></strong><span>{currentlyReading.length ? `${new Set(currentlyReading.map((r) => r.reader_id)).size} 位家人正在读` : '还没有人在读，挑一本开始吧'}</span></div>
+          <div><em>正在阅读</em><strong>{stats.readingNow}<small>本</small></strong><span>{stats.readingNowReaders ? `${stats.readingNowReaders} 位家人正在读` : '还没有人在读，挑一本开始吧'}</span></div>
         </div>
         <div className="stat-card">
           <span className="stat-icon tone-blue"><NotebookPen size={20} /></span>
@@ -165,7 +165,7 @@ export default function Home({ overview, navigate, onAdd, onStartReading, onLog,
             <section className="panel">
               <SectionHead
                 title="正在阅读"
-                subtitle={currentlyReading.length ? `${currentlyReading.length} 本书正在被翻开` : '还没有正在阅读的书'}
+                subtitle={stats.readingNow ? `${stats.readingNow} 本书正在被翻开` : '还没有正在阅读的书'}
                 action={<button type="button" className="link-btn" onClick={() => navigate('reading')}>全部阅读记录<ArrowRight size={15} /></button>}
               />
               {currentlyReading.length === 0 ? (

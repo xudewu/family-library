@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { ConfirmModal, Field, SectionHead, Spinner, Tag } from '../components/ui.jsx';
 import TaxonomyManager from '../components/TaxonomyManager.jsx';
 import BackupPanel from '../components/BackupPanel.jsx';
+import UpdatePanel from '../components/UpdatePanel.jsx';
 import { todayStr } from '../utils.js';
 
 async function downloadUrl(url, filename) {
@@ -150,7 +151,7 @@ export default function Settings({ overview, refresh, bump, toast, focus = '', o
             <div><span>藏书</span><strong>{stats.books || 0} 本</strong></div>
             <div><span>家庭成员</span><strong>{stats.readers || 0} 位</strong></div>
             <div><span>阅读记录</span><strong>{stats.totalSessions || 0} 次</strong></div>
-            <div><span>当前版本</span><strong>v{overview?.version || '1.3.0'}</strong></div>
+            <div><span>当前版本</span><strong>v{overview?.version || '1.4.0'}</strong></div>
           </div>
           {appInfo?.dataDir && (
             <div className="data-dir-box">
@@ -162,13 +163,15 @@ export default function Settings({ overview, refresh, bump, toast, focus = '', o
           <p className="settings-hint"><ShieldCheck size={14} />应用不需要注册账号，也不会把藏书或阅读数据上传到任何服务器。</p>
         </section>
 
+        <UpdatePanel currentVersion={appInfo?.version || overview?.version || '1.4.0'} toast={toast} />
+
         <section className="panel settings-card mobile-entry-card">
           <SectionHead title="手机扫码录入" subtitle="用手机相机扫书背条形码，比电脑摄像头和扫码枪都方便" />
           <div className="settings-action-row">
             <span className="sa-icon tone-clay"><Smartphone size={20} /></span>
             <div>
               <strong>在同一 WiFi 下用手机录入图书</strong>
-              <p>扫一下书背 ISBN 立即查重，自动从 NeoDB / Open Library / Google Books 补全书目，还可手动补充作者国家与年代、丛书系列、购置档案等深度信息。数据直接保存在这台电脑，不经过云端。</p>
+              <p>扫一下书背 ISBN 立即查重，自动从豆瓣读书 / NeoDB / Open Library / Google Books 补全书目，还可手动补充作者国家与年代、丛书系列、购置档案等深度信息。数据直接保存在这台电脑，不经过云端。</p>
             </div>
             <button type="button" className="btn btn-primary btn-sm" onClick={onMobilePair}><QrCode size={15} />查看二维码与配对码</button>
           </div>
@@ -252,7 +255,8 @@ export default function Settings({ overview, refresh, bump, toast, focus = '', o
         <section className="panel settings-card">
           <SectionHead title="书目信息来源" subtitle="扫码或搜索时，同时向以下公开书目服务查询并合并结果" />
           <div className="source-list">
-            <div className="source-row"><span className="source-badge">NeoDB</span><div><strong>中文书目优先来源</strong><p>中文 ISBN 优先查询，通常能拿到出版社、出版日期、页数、装帧、定价、丛书、简介、标签与封面。</p></div></div>
+            <div className="source-row"><span className="source-badge">豆瓣读书</span><div><strong>国内网络首选来源</strong><p>中国大陆网络可直接访问；中文 ISBN 与关键词搜索优先使用，通常能拿到出版社、出版时间、页数、装帧、定价、原作名、丛书、简介、评分与封面。</p></div></div>
+            <div className="source-row"><span className="source-badge alt">NeoDB</span><div><strong>中文书目补充来源</strong><p>中文 ISBN 同时查询，通常能拿到出版社、出版日期、页数、装帧、定价、丛书、简介、标签与封面。</p></div></div>
             <div className="source-row"><span className="source-badge alt">Open Library</span><div><strong>开放图书馆目录</strong><p>由 Internet Archive 维护，覆盖大量英文与多语言版本，提供出版社、出版地、页数、主题与封面。</p></div></div>
             <div className="source-row"><span className="source-badge gold">Google Books</span><div><strong>补充书目与封面</strong><p>用于补充简介、页数、分类、评分与封面。可通过环境变量 GOOGLE_BOOKS_API_KEY 配置自己的 API Key。</p></div></div>
           </div>
@@ -271,7 +275,7 @@ export default function Settings({ overview, refresh, bump, toast, focus = '', o
         <section className="panel settings-card about-card">
           <SectionHead title="关于家藏书架" subtitle="本地优先的家庭图书馆与阅读记录桌面应用" />
           <div className="about-grid">
-            <div><span>版本</span><strong>v{overview?.version || '1.3.0'}</strong></div>
+            <div><span>版本</span><strong>v{overview?.version || '1.4.0'}</strong></div>
             <div><span>技术栈</span><strong>Electron · React · Node.js · SQLite</strong></div>
             <div><span>开源许可</span><strong>AGPL-3.0</strong></div>
             <div><span>项目主页</span><a href="https://github.com/xudewu/family-library" target="_blank" rel="noreferrer">github.com/xudewu/family-library<ExternalLink size={13} /></a></div>

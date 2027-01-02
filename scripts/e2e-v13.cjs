@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * v1.3.0 端到端验收：多维精细分类、自定义分类与自定义字段、及时自动备份与数据安全。
+ * v1.3.1 端到端验收：多维精细分类、自定义分类与自定义字段、及时自动备份与数据安全。
  * 同时生成 v13/ 目录下的界面截图供视觉走查。
  */
 
@@ -46,7 +46,7 @@ async function nav(page, label) {
   fs.mkdirSync(OUT, { recursive: true });
   const app = await electron.launch({
     args: ['.'], cwd: ROOT,
-    env: { ...process.env, FAMILY_SHELF_DATA: dataDir },
+    env: { ...process.env, FAMILY_SHELF_DATA: dataDir, FAMILY_SHELF_HIDE_WINDOW: '1', FAMILY_SHELF_NO_UPDATE_CHECK: '1' },
     timeout: 60000,
   });
   const page = await app.firstWindow({ timeout: 30000 });
@@ -179,7 +179,7 @@ async function nav(page, label) {
     step('误删恢复：高危删除前自动生成保护快照，一键恢复找回原书');
 
     assert.deepEqual(errors, [], `页面存在错误：${errors.join(' | ')}`);
-    console.log(`\nv1.3.0 全部 ${passed} 组端到端验收通过！截图目录：${OUT}`);
+    console.log(`\nv1.3.1 全部 ${passed} 组端到端验收通过！截图目录：${OUT}`);
   } finally {
     await app.close();
   }

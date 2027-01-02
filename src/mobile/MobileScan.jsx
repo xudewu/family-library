@@ -17,7 +17,7 @@ const EMPTY_DRAFT = {
   custom_category_ids: [], custom_fields: {},
 };
 
-const PROVIDER_LABEL = { neodb: 'NeoDB', google: 'Google Books', openlibrary: 'Open Library' };
+const PROVIDER_LABEL = { douban: '豆瓣读书', neodb: 'NeoDB', google: 'Google Books', openlibrary: 'Open Library' };
 const SHELF_LABEL = { shelf: '在架藏书', wishlist: '想读清单', archived: '已归档' };
 const PURCHASE_CHANNELS = ['京东', '当当', '淘宝', '拼多多', '多抓鱼', '孔夫子旧书网', '新华书店', '实体书店', '朋友赠送', '其他'];
 const COUNTRIES = ['中国', '日本', '英国', '美国', '法国', '德国', '俄国', '丹麦', '意大利', '西班牙', '以色列', '印度', '韩国', '加拿大', '澳大利亚', '其他'];
@@ -227,7 +227,7 @@ export default function MobileScan() {
         setStage('existing');
         return;
       }
-      setStatusText('正在从 NeoDB、Open Library 与 Google Books 查找书目…');
+      setStatusText('正在从豆瓣读书、NeoDB 等来源查找书目…');
       let meta;
       try {
         meta = await request(`/metadata/isbn/${encodeURIComponent(chk.isbn)}`);
@@ -236,7 +236,7 @@ export default function MobileScan() {
       }
       setProviders(meta.providers || []);
       if (meta.found && meta.book) {
-        setDraft(draftFromMeta(meta.book, { isbn: meta.isbn || chk.isbn, source: meta.book.source || 'neodb' }));
+        setDraft(draftFromMeta(meta.book, { isbn: meta.isbn || chk.isbn, source: meta.book.source || 'douban' }));
         setCoverPreview(meta.book.cover_url || '');
       } else {
         setDraft(draftFromMeta({ isbn: chk.isbn, source: 'manual' }));

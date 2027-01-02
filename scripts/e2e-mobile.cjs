@@ -33,7 +33,7 @@ async function shot(page, name, fullPage = true) {
   fs.mkdirSync(OUT, { recursive: true });
   const app = await electron.launch({
     args: ['.'], cwd: ROOT,
-    env: { ...process.env, FAMILY_SHELF_DATA: dataDir },
+    env: { ...process.env, FAMILY_SHELF_DATA: dataDir, FAMILY_SHELF_HIDE_WINDOW: '1', FAMILY_SHELF_NO_UPDATE_CHECK: '1' },
     timeout: 60000,
   });
   const desktop = await app.firstWindow({ timeout: 30000 });

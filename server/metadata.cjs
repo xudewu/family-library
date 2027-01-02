@@ -10,7 +10,8 @@
 const { normalizeISBN, formatISBN } = require('./isbn.cjs');
 
 const UA = 'FamilyShelf/1.0 (+https://github.com/xudewu/family-library; local-first home library)';
-const PROVIDER_LABELS = { neodb: 'NeoDB', google: 'Google Books', openlibrary: 'Open Library' };
+const PROVIDER_LABELS = { douban: '豆瓣读书', neodb: 'NeoDB', google: 'Google Books', openlibrary: 'Open Library' };
+const PROVIDER_IDS = ['douban', 'neodb', 'openlibrary', 'google'];
 
 function isChineseISBN(isbn) {
   return /^97[89](7|957|962|986|988|626)/.test(String(isbn || ''));
@@ -311,6 +312,326 @@ async function googleSearch(fetchImpl, query, opts) {
   return items.map(mapGoogle).filter((x) => x && x.title);
 }
 
+/* ---------------------- 豆瓣读书（中国大陆网络可直连） ---------------------- */
+
+const DOUBAN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+const DOUBAN_HEADERS = {
+  'User-Agent': DOUBAN_UA,
+  Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'zh-CN,zh;q=0.9',
+  Referer: 'https://book.douban.com/',
+};
+
+function decodeHtmlEntities(s) {
+  return String(s == null ? '' : s)
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => { try { return String.fromCodePoint(parseInt(h, 16)); } catch { return ''; } })
+    .replace(/&#(\d+);/g, (_, d) => { try { return String.fromCodePoint(Number(d)); } catch { return ''; } })
+    .replace(/&amp;/gi, '&');
+}
+
+function stripHtml(s) {
+  return decodeHtmlEntities(String(s == null ? '' : s)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<[^>]+>/g, ''))
+    .replace(/[ \t\u00a0]+/g, ' ')
+    .replace(/\s*\n\s*/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function upgradeDoubanCover(url) {
+  if (!url) return '';
+  return String(url).replace(/\/view\/subject\/s\/public\//, '/view/subject/l/public/');
+}
+
+async function fetchDoubanText(fetchImpl, url, { timeoutMs = 8000 } = {}) {
+  let res;
+  try {
+    res = await fetchImpl(url, { headers: DOUBAN_HEADERS, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+  } catch (err) {
+    const timeout = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    throw new ProviderError(timeout ? '请求超时' : '网络不可达', timeout ? 'timeout' : 'network');
+  }
+  if (res.status === 404) throw new ProviderError('未收录', 'notfound', 404);
+  if (res.status === 403 || res.status === 418) throw new ProviderError('访问受限，请稍后再试', 'quota', res.status);
+  if (res.status === 429) throw new ProviderError('请求过于频繁（配额用尽）', 'quota', 429);
+  if (!res.ok) throw new ProviderError(`服务返回 ${res.status}`, 'http', res.status);
+  try {
+    return { text: await res.text(), url: res.url || url };
+  } catch {
+    throw new ProviderError('返回内容无法解析', 'parse');
+  }
+}
+
+/** 解析豆瓣图书详情页 #info 区块的「标签: 值」列表。 */
+function parseDoubanInfo(html) {
+  const idx = html.indexOf('id="info"');
+  if (idx < 0) return {};
+  let end = html.indexOf('</div>', idx);
+  if (end < 0) end = Math.min(html.length, idx + 5000);
+  const block = html.slice(idx, end);
+  const chunks = block.split(/<span class="pl">/i).slice(1);
+  const info = {};
+  for (const chunk of chunks) {
+    const close = chunk.indexOf('</span>');
+    if (close < 0) continue;
+    const label = stripHtml(chunk.slice(0, close)).replace(/[:：]\s*$/, '').trim();
+    let rest = chunk.slice(close + '</span>'.length);
+    const next = rest.indexOf('<span class="pl">');
+    if (next >= 0) rest = rest.slice(0, next);
+    rest = rest.replace(/^[\s:：]+/, '');
+    const links = [...rest.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/gi)].map((m) => stripHtml(m[1])).filter(Boolean);
+    const value = links.length ? links.join(' / ') : stripHtml(rest).replace(/\s+/g, ' ').trim();
+    if (label && value) info[label] = value;
+  }
+  return info;
+}
+
+function parseDoubanBook(html, { sourceUrl = '', isbn = '' } = {}) {
+  if (!html || typeof html !== 'string') return null;
+  const titleM = html.match(/<span[^>]*property="v:itemreviewed"[^>]*>([\s\S]*?)<\/span>/i)
+    || html.match(/property="og:title"\s+content="([^"]*)"/i);
+  const title = cleanText(stripHtml(titleM ? titleM[1] : ''));
+  if (!title) return null;
+  const info = parseDoubanInfo(html);
+  const ogImage = (html.match(/property="og:image"\s+content="([^"]+)"/i) || [])[1] || '';
+  const mainPic = (html.match(/id="mainpic"[\s\S]{0,600}?<img[^>]+src="([^"]+)"/i) || [])[1] || '';
+  const cover = cleanText(decodeHtmlEntities(ogImage || mainPic || ''));
+  const ratingM = html.match(/property="v:average"[^>]*>\s*([\d.]+)/i);
+  const votesM = html.match(/property="v:votes"[^>]*>\s*(\d+)/i);
+  const canonical = (html.match(/<link[^>]+rel="canonical"[^>]+href="([^"]+)"/i) || [])[1]
+    || (html.match(/<link[^>]+href="([^"]+)"[^>]+rel="canonical"/i) || [])[1] || '';
+  const subjectId = (html.match(/book\.douban\.com\/subject\/(\d+)/) || [])[1] || '';
+  const pageNorm = normalizeISBN(info.ISBN || info.isbn || isbn || '');
+  const priceRaw = info['定价'] || '';
+  const priceM = priceRaw.match(/^([\d.]+)\s*元$/);
+  const price = priceM ? `CNY ${Number(priceM[1]).toFixed(2)}` : cleanText(priceRaw);
+  const descM = (() => {
+    const li = html.indexOf('id="link-report"');
+    const scope = li >= 0 ? html.slice(li, li + 9000) : html;
+    return scope.match(/class="intro"[^>]*>([\s\S]*?)<\/div>/i);
+  })();
+  const description = descM ? cleanText(stripHtml(descM[1])) : '';
+  const finalIsbn = pageNorm.valid ? pageNorm.isbn13 : '';
+  return {
+    isbn: finalIsbn,
+    title,
+    subtitle: cleanText(info['副标题'] || ''),
+    orig_title: cleanText(info['原作名'] || ''),
+    authors: cleanText(info['作者'] || ''),
+    translators: cleanText(info['译者'] || ''),
+    publisher: cleanText(info['出版社'] || ''),
+    publish_place: '',
+    published_date: cleanText(info['出版时间'] || info['出版年'] || ''),
+    pages: toInt(info['页数']),
+    price,
+    binding: cleanText(info['装帧'] || ''),
+    series: cleanText(info['丛书'] || ''),
+    language: finalIsbn && isChineseISBN(finalIsbn) ? '中文' : '',
+    category: '',
+    description,
+    cover_url: cover,
+    external_rating: ratingM ? Number(ratingM[1]) : null,
+    external_rating_count: votesM ? toInt(votesM[1]) : null,
+    source: 'douban',
+    source_url: cleanText(canonical) || (subjectId ? `https://book.douban.com/subject/${subjectId}/` : cleanText(sourceUrl)),
+    extra: { douban_id: subjectId || '', tags: [] },
+  };
+}
+
+// 豆瓣请求的短时内存缓存（10 分钟），避免重复搜索触发反爬并加快响应；按 fetchImpl 隔离
+const DOUBAN_CACHE_TTL = 10 * 60 * 1000;
+const doubanCacheByFetch = new WeakMap();
+
+function doubanCacheFor(fetchImpl) {
+  if (!fetchImpl || (typeof fetchImpl !== 'function' && typeof fetchImpl !== 'object')) return new Map();
+  let m = doubanCacheByFetch.get(fetchImpl);
+  if (!m) { m = new Map(); doubanCacheByFetch.set(fetchImpl, m); }
+  return m;
+}
+
+async function cachedDouban(fetchImpl, key, fn) {
+  const m = doubanCacheFor(fetchImpl);
+  const hit = m.get(key);
+  if (hit && hit.expires > Date.now()) return hit.value;
+  const value = await fn();
+  if (m.size > 200) m.clear();
+  m.set(key, { value, expires: Date.now() + DOUBAN_CACHE_TTL });
+  return value;
+}
+
+async function doubanBySubjectId(fetchImpl, id, opts = {}) {
+  return cachedDouban(fetchImpl, `subject:${id}`, async () => {
+    const url = `https://book.douban.com/subject/${encodeURIComponent(id)}/`;
+    const res = await fetchDoubanText(fetchImpl, url, opts);
+    return parseDoubanBook(res.text, { sourceUrl: res.url });
+  });
+}
+
+async function doubanByISBN(fetchImpl, isbn, opts = {}) {
+  return cachedDouban(fetchImpl, `isbn:${isbn}`, async () => {
+    const url = `https://book.douban.com/isbn/${encodeURIComponent(isbn)}/`;
+    const res = await fetchDoubanText(fetchImpl, url, opts);
+    const book = parseDoubanBook(res.text, { sourceUrl: res.url, isbn });
+    if (!book) throw new ProviderError('未收录', 'notfound', 404);
+    if (book.isbn && book.isbn !== isbn) throw new ProviderError('未收录', 'notfound', 404);
+    book.isbn = isbn;
+    return book;
+  });
+}
+
+async function doubanSearch(fetchImpl, query, opts = {}) {
+  return cachedDouban(fetchImpl, `search:${query}`, () => doubanSearchRaw(fetchImpl, query, opts));
+}
+
+async function doubanSearchRaw(fetchImpl, query, opts = {}) {
+  const norm = normalizeISBN(query);
+  if (norm.valid) {
+    try {
+      const book = await doubanByISBN(fetchImpl, norm.isbn13, opts);
+      return book ? [book] : [];
+    } catch (err) {
+      if (err instanceof ProviderError && err.kind === 'notfound') return [];
+      throw err;
+    }
+  }
+  const url = `https://book.douban.com/j/subject_suggest?q=${encodeURIComponent(query)}`;
+  const data = await fetchJson(fetchImpl, url, { ...opts, headers: { ...DOUBAN_HEADERS, Accept: 'application/json, text/plain, */*' } });
+  const list = Array.isArray(data) ? data.filter((x) => x && x.type === 'b' && x.id && x.title) : [];
+  const items = list.slice(0, 10).map((x) => ({
+    isbn: '',
+    title: cleanText(x.title),
+    subtitle: '',
+    orig_title: '',
+    authors: cleanText(x.author_name || ''),
+    translators: '',
+    publisher: '',
+    publish_place: '',
+    published_date: cleanText(x.year || ''),
+    pages: null,
+    price: '',
+    binding: '',
+    series: '',
+    language: '',
+    category: '',
+    description: '',
+    cover_url: upgradeDoubanCover(cleanText(x.pic || '')),
+    external_rating: null,
+    external_rating_count: null,
+    source: 'douban',
+    source_url: cleanText(x.url || `https://book.douban.com/subject/${x.id}/`),
+    extra: { douban_id: String(x.id), tags: [] },
+  }));
+  // 并行补全前 5 条详情（拿到 ISBN、出版社、页数、定价、简介等），单条失败保留联想基础信息
+  const detailOpts = { timeoutMs: Math.min(Number(opts.timeoutMs) || 8000, 4500) };
+  await Promise.all(items.slice(0, 5).map(async (item) => {
+    try {
+      const detail = await doubanBySubjectId(fetchImpl, item.extra.douban_id, detailOpts);
+      if (!detail) return;
+      for (const k of ['isbn', 'subtitle', 'orig_title', 'authors', 'translators', 'publisher', 'published_date', 'pages', 'price', 'binding', 'series', 'description', 'cover_url', 'external_rating', 'external_rating_count', 'language']) {
+        if (detail[k] !== '' && detail[k] !== null && detail[k] !== undefined) item[k] = detail[k];
+      }
+      if (detail.extra && detail.extra.douban_id) item.extra.douban_id = detail.extra.douban_id;
+    } catch { /* 保留联想基础信息 */ }
+  }));
+  return items;
+}
+
+/* --------------------------- 来源健康与快速返回 --------------------------- */
+
+const PROVIDER_DOWN_MS = 2 * 60 * 1000;
+const healthByFetch = new WeakMap();
+
+function healthFor(fetchImpl) {
+  if (!fetchImpl || (typeof fetchImpl !== 'function' && typeof fetchImpl !== 'object')) return new Map();
+  let m = healthByFetch.get(fetchImpl);
+  if (!m) { m = new Map(); healthByFetch.set(fetchImpl, m); }
+  return m;
+}
+
+function isProviderDown(fetchImpl, id) {
+  const h = healthFor(fetchImpl).get(id);
+  return Boolean(h && h.until > Date.now());
+}
+
+function noteProviderStatus(fetchImpl, id, status) {
+  const m = healthFor(fetchImpl);
+  if (status === 'timeout' || status === 'network') m.set(id, { until: Date.now() + PROVIDER_DOWN_MS });
+  else m.delete(id);
+}
+
+/** 不可达来源在冷却期内直接跳过；正常来源记录健康状态。 */
+function launchProvider(fetchImpl, id, fn) {
+  if (isProviderDown(fetchImpl, id)) {
+    return Promise.resolve({ id, status: 'skipped', message: '近期不可达，已跳过', value: null });
+  }
+  return runProvider(id, fn).then((r) => {
+    noteProviderStatus(fetchImpl, id, r.status);
+    return r;
+  });
+}
+
+/**
+ * 并行查询所有来源：一旦主来源给出结果（或任一来源成功），最多再等 graceMs 收集其他来源，
+ * 然后立即返回；未返回的来源标记为 skipped，避免国内网络等待境外来源超时 7.5 秒。
+ */
+function settleProviders(tasks, { primaryId = null, graceMs = 700 } = {}) {
+  const ids = Object.keys(tasks);
+  return new Promise((resolve) => {
+    const results = new Map();
+    let remaining = ids.length;
+    let done = false;
+    let timer = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      const settled = [];
+      const pending = [];
+      for (const id of ids) {
+        const r = results.get(id);
+        if (r) settled.push(r);
+        else pending.push({ id, status: 'skipped', message: '未等待', value: null });
+      }
+      resolve({ settled, pending });
+    };
+    const armGrace = () => {
+      if (!timer) timer = setTimeout(finish, graceMs);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+    };
+    for (const id of ids) {
+      Promise.resolve(tasks[id]).then((r) => {
+        if (done) return;
+        results.set(id, r);
+        remaining -= 1;
+        if (remaining <= 0) { finish(); return; }
+        const success = r.status === 'ok' && (Array.isArray(r.value) ? r.value.length > 0 : Boolean(r.value));
+        const isPrimary = primaryId && id === primaryId && r.status !== 'skipped';
+        if (success || isPrimary) armGrace();
+      }).catch(() => {
+        if (done) return;
+        remaining -= 1;
+        if (remaining <= 0) finish();
+      });
+    }
+  });
+}
+
+function collectProviderStatuses(settled, pending) {
+  const all = [...settled, ...pending];
+  return PROVIDER_IDS.map((id) => {
+    const r = all.find((x) => x.id === id) || { id, status: 'skipped', message: '未等待', value: null };
+    const { value, ...rest } = r;
+    return rest;
+  });
+}
+
 /* ------------------------------ 合并逻辑 ------------------------------ */
 
 const SCALAR_FIELDS = [
@@ -520,7 +841,8 @@ function mergeResults(results, order) {
   merged.source = ordered[0].source;
   merged.source_url = ordered[0].source_url || '';
   merged.extra = {};
-  for (const r of ordered) Object.assign(merged.extra, r.extra || {});
+  // 高优先级来源的 extra 字段优先，低优先级只补缺
+  for (const r of [...ordered].reverse()) Object.assign(merged.extra, r.extra || {});
   merged.extra.providers = ordered.map((r) => r.source);
   return merged;
 }
@@ -536,7 +858,7 @@ async function runProvider(id, fn) {
   }
 }
 
-async function lookupByISBN(rawIsbn, { fetchImpl = fetch, timeoutMs = 7500 } = {}) {
+async function lookupByISBN(rawIsbn, { fetchImpl = fetch, timeoutMs = 7500, graceMs = 700 } = {}) {
   const norm = normalizeISBN(rawIsbn);
   if (!norm.valid) {
     const err = new Error(norm.reason || 'ISBN 无效');
@@ -546,16 +868,17 @@ async function lookupByISBN(rawIsbn, { fetchImpl = fetch, timeoutMs = 7500 } = {
   }
   const isbn = norm.isbn13;
   const opts = { timeoutMs };
+  const cjk = isChineseISBN(isbn);
+  const order = cjk ? ['neodb', 'douban', 'google', 'openlibrary'] : ['google', 'openlibrary', 'neodb', 'douban'];
   const tasks = {
-    neodb: runProvider('neodb', () => neodbByISBN(fetchImpl, isbn, opts)),
-    openlibrary: runProvider('openlibrary', () => openLibraryByISBN(fetchImpl, isbn, opts)),
-    google: runProvider('google', () => googleByISBN(fetchImpl, isbn, opts)),
+    douban: launchProvider(fetchImpl, 'douban', () => doubanByISBN(fetchImpl, isbn, opts)),
+    neodb: launchProvider(fetchImpl, 'neodb', () => neodbByISBN(fetchImpl, isbn, opts)),
+    openlibrary: launchProvider(fetchImpl, 'openlibrary', () => openLibraryByISBN(fetchImpl, isbn, opts)),
+    google: launchProvider(fetchImpl, 'google', () => googleByISBN(fetchImpl, isbn, opts)),
   };
-  const keys = Object.keys(tasks);
-  const settled = await Promise.all(keys.map((k) => tasks[k]));
-  const providers = settled.map(({ value, ...rest }) => rest);
-  const order = isChineseISBN(isbn) ? ['neodb', 'google', 'openlibrary'] : ['google', 'openlibrary', 'neodb'];
-  const book = mergeResults(settled.map((s) => s.value).filter(Boolean), order);
+  const { settled, pending } = await settleProviders(tasks, { primaryId: cjk ? 'douban' : 'google', graceMs });
+  const providers = collectProviderStatuses(settled, pending);
+  const book = mergeResults(settled.filter((s) => s.status === 'ok').map((s) => s.value), order);
   if (book) {
     book.isbn = isbn;
     if (!book.genre) book.genre = inferGenre(book);
@@ -569,22 +892,26 @@ function dedupeKey(item) {
   return `t:${String(item.title).toLowerCase().replace(/\s+/g, '')}|${String(item.authors).toLowerCase().slice(0, 12)}`;
 }
 
-async function searchBooks(query, { fetchImpl = fetch, timeoutMs = 7500, limit = 14 } = {}) {
+async function searchBooks(query, { fetchImpl = fetch, timeoutMs = 7500, limit = 14, graceMs = 700 } = {}) {
   const q = cleanText(query);
   if (!q) return { results: [], providers: [] };
   const opts = { timeoutMs };
-  const settled = await Promise.all([
-    runProvider('neodb', () => neodbSearch(fetchImpl, q, opts)),
-    runProvider('openlibrary', () => openLibrarySearch(fetchImpl, q, opts)),
-    runProvider('google', () => googleSearch(fetchImpl, q, opts)),
-  ]);
-  const providers = settled.map(({ value, ...rest }) => rest);
-  const order = ['neodb', 'google', 'openlibrary'];
+  const cjk = /[\u3400-\u9fff]/.test(q);
+  const tasks = {
+    douban: launchProvider(fetchImpl, 'douban', () => doubanSearch(fetchImpl, q, opts)),
+    neodb: launchProvider(fetchImpl, 'neodb', () => neodbSearch(fetchImpl, q, opts)),
+    openlibrary: launchProvider(fetchImpl, 'openlibrary', () => openLibrarySearch(fetchImpl, q, opts)),
+    google: launchProvider(fetchImpl, 'google', () => googleSearch(fetchImpl, q, opts)),
+  };
+  const { settled, pending } = await settleProviders(tasks, { primaryId: cjk ? 'douban' : 'neodb', graceMs });
+  const providers = collectProviderStatuses(settled, pending);
+  const order = cjk ? ['douban', 'neodb', 'google', 'openlibrary'] : ['neodb', 'google', 'openlibrary', 'douban'];
+  const byId = new Map(settled.map((s) => [s.id, s.value]));
   const seen = new Set();
   const results = [];
   for (const src of order) {
-    const s = settled.find((x) => x.id === src);
-    for (const item of s && Array.isArray(s.value) ? s.value : []) {
+    const list = byId.get(src);
+    for (const item of Array.isArray(list) ? list : []) {
       const k = dedupeKey(item);
       if (seen.has(k)) continue;
       seen.add(k);
@@ -632,9 +959,14 @@ async function downloadCover(url, coversDir, prefix, { fetchImpl = fetch, timeou
   if (!/^https?:$/.test(u.protocol) || isPrivateHost(u.hostname)) return null;
   const fs = require('node:fs');
   const path = require('node:path');
+  const isDoubanImage = /(^|\.)doubanio\.com$/i.test(u.hostname) || /(^|\.)douban\.com$/i.test(u.hostname);
   const headersList = [
     { 'User-Agent': UA, Accept: 'image/*,*/*;q=0.8' },
-    { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36', Accept: 'image/avif,image/webp,image/*,*/*;q=0.8', Referer: `${u.protocol}//${u.host}/` },
+    {
+      'User-Agent': DOUBAN_UA,
+      Accept: 'image/avif,image/webp,image/*,*/*;q=0.8',
+      Referer: isDoubanImage ? 'https://book.douban.com/' : `${u.protocol}//${u.host}/`,
+    },
   ];
   for (const headers of headersList) {
     try {
@@ -665,6 +997,9 @@ module.exports = {
   mapNeoDB,
   mapOpenLibrary,
   mapGoogle,
+  mapDouban: parseDoubanBook,
+  doubanByISBN,
+  doubanSearch,
   mergeResults,
   isChineseISBN,
   cleanTags,

@@ -184,6 +184,14 @@ CREATE TABLE IF NOT EXISTS book_field_values (
   value TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (book_id, field_id)
 );
+
+-- ISBN 元数据查询缓存（纯附加表，命中即零网络请求；含未命中负缓存）
+CREATE TABLE IF NOT EXISTS metadata_cache (
+  isbn TEXT PRIMARY KEY,
+  payload TEXT NOT NULL,
+  found INTEGER NOT NULL,
+  fetched_at TEXT NOT NULL
+);
 `;
 
 function pad(n) {
@@ -326,6 +334,7 @@ function runMigrations(db) {
   // 4. 索引（必须在新增列就绪后创建）
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_books_title ON books(title);
+    CREATE INDEX IF NOT EXISTS idx_books_created_at ON books(created_at);
     CREATE INDEX IF NOT EXISTS idx_books_category ON books(category);
     CREATE INDEX IF NOT EXISTS idx_books_shelf_state ON books(shelf_state);
     CREATE INDEX IF NOT EXISTS idx_books_purchase_date ON books(purchase_date);
@@ -353,6 +362,15 @@ function openDatabase(dataDir) {
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
   runMigrations(db);
+  // 复用已编译的 SQL 语句，避免每次请求重复 prepare（对高频读路径显著降低 CPU）
+  if (!db.q) {
+    const cache = new Map();
+    db.q = (sql) => {
+      let stmt = cache.get(sql);
+      if (!stmt) { stmt = db.prepare(sql); cache.set(sql, stmt); }
+      return stmt;
+    };
+  }
   return db;
 }
 

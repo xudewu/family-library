@@ -88,13 +88,50 @@ function jsonResponse(obj, status = 200) {
   return new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json' } });
 }
 
-/** 模拟三个书目来源的网络行为，可按 URL 关键字定制。 */
+const DOUBAN_HUOZHE_HTML = `<!doctype html><html><head><title>活着 (豆瓣)</title>
+<meta property="og:image" content="https://img3.doubanio.com/view/subject/l/public/s9999999.jpg">
+<link rel="canonical" href="https://book.douban.com/subject/1084336/">
+</head><body>
+<h1 class="title"><span property="v:itemreviewed">活着</span></h1>
+<div id="mainpic"><a class="nbg" href="https://img3.doubanio.com/view/subject/l/public/s9999999.jpg"><img src="https://img3.doubanio.com/view/subject/s/public/s9999999.jpg" rel="v:photo"></a></div>
+<div id="info">
+<span><span class="pl"> 作者</span>: <a href="/author/1">余华</a></span><br/>
+<span class="pl">出版社:</span> <a href="https://book.douban.com/press/1">作家出版社</a> <br>
+<span class="pl">出版时间:</span> 2012-8<br/>
+<span class="pl">ISBN:</span> 9787506365437<br/>
+<span class="pl">页数:</span> 191<br/>
+<span class="pl">装帧:</span> 平装<br/>
+<span class="pl">定价:</span> 20.00元<br/>
+<span class="pl">丛书:</span>&nbsp;<a href="https://book.douban.com/series/1">余华作品（2012版）</a><br>
+</div>
+<div class="rating_self clearfix" typeof="v:Rating">
+  <strong class="ll rating_num" property="v:average"> 9.2 </strong>
+  <span property="v:votes">12345</span>
+</div>
+<div class="indent" id="link-report"><div class="intro"><p>《活着》讲述了农村人福贵悲惨的人生遭遇，这是一段用于测试的足够长的简介文本。</p></div></div>
+</body></html>`;
+
+function htmlResponse(html, status = 200) {
+  return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
+}
+
+/** 模拟四个书目来源的网络行为，可按 URL 关键字定制。 */
 function makeFakeFetch(overrides = {}) {
   return async function fakeFetch(url, init) {
     const u = String(url);
     for (const [key, handler] of Object.entries(overrides)) {
       if (u.includes(key)) return handler(url, init);
     }
+    if (u.includes('book.douban.com/j/subject_suggest')) {
+      const q = decodeURIComponent(new URL(u).searchParams.get('q') || '');
+      if (q.includes('活着')) {
+        return jsonResponse([{ id: '1084336', title: '活着', author_name: '余华', year: '2012', pic: 'https://img3.doubanio.com/view/subject/s/public/s9999999.jpg', url: 'https://book.douban.com/subject/1084336/', type: 'b' }]);
+      }
+      return jsonResponse([]);
+    }
+    if (u.includes('book.douban.com/isbn/9787506365437')) return htmlResponse(DOUBAN_HUOZHE_HTML);
+    if (u.includes('book.douban.com/subject/1084336')) return htmlResponse(DOUBAN_HUOZHE_HTML);
+    if (u.includes('book.douban.com')) return new Response('not found', { status: 404 });
     if (u.includes('neodb.social/api/catalog/search')) {
       const q = decodeURIComponent(new URL(u).searchParams.get('query') || '');
       if (q === '9787506365437' || q.includes('活着')) return jsonResponse({ data: [NEO_DB_BOOK], count: 1, pages: 1 });
@@ -122,4 +159,4 @@ function makeFakeFetch(overrides = {}) {
   };
 }
 
-module.exports = { startTestServer, makeFakeFetch, NEO_DB_BOOK, OL_BOOK, GOOGLE_BOOK, jsonResponse };
+module.exports = { startTestServer, makeFakeFetch, NEO_DB_BOOK, OL_BOOK, GOOGLE_BOOK, DOUBAN_HUOZHE_HTML, jsonResponse };

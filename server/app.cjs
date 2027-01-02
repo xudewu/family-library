@@ -9,19 +9,21 @@ const {
 } = require('./db.cjs');
 const { listPlans, computeStalledReadings, SHELF_STATE_LABEL } = require('./library-ext.cjs');
 const { registerExtendedRoutes } = require('./routes-ext.cjs');
-const { ensureMobileSettings, mobileAccessMiddleware, registerMobileRoutes } = require('./mobile.cjs');
+const { ensureMobileSettings, isLoopback, mobileAccessMiddleware, registerMobileRoutes } = require('./mobile.cjs');
 const {
   taxonomyVocab, AGE_BANDS, listCustomCategories, listCustomFields, attachBookTaxonomies,
   applyBookTaxonomies, validateCategoryBody, validateFieldBody, readBookTaxonomies,
 } = require('./taxonomy.cjs');
 const { createBackupManager } = require('./backup.cjs');
+const { createMetadataCache } = require('./metadata-cache.cjs');
+const { getUpdateSettings, setUpdateSettings } = require('./updater.cjs');
 const { normalizeISBN } = require('./isbn.cjs');
 const { lookupByISBN, searchBooks, downloadCover, formatISBN, inferAuthorHints } = require('./metadata.cjs');
 const { computeAnalytics } = require('./analytics.cjs');
 const { fallbackCover } = require('./covers.cjs');
 const { seedDemo } = require('./demo.cjs');
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 
 /* ----------------------------- 小工具 ----------------------------- */
 
@@ -162,23 +164,33 @@ function getReaderMap(db) {
   return map;
 }
 
-function getSessionAgg(db) {
+function getSessionAgg(db, readingIds = null) {
   const map = new Map();
+  if (readingIds && !readingIds.length) return map;
+  const where = readingIds ? `WHERE reading_id IN (${readingIds.map(() => '?').join(',')})` : '';
   const rows = db.prepare(`
     SELECT reading_id, COUNT(*) AS session_count, COALESCE(SUM(minutes),0) AS total_minutes,
            COALESCE(SUM(pages_read),0) AS total_pages, MAX(date) AS last_read,
            SUM(CASE WHEN trim(note) <> '' OR trim(quote) <> '' THEN 1 ELSE 0 END) AS notes_count
-    FROM sessions GROUP BY reading_id
-  `).all();
+    FROM sessions ${where} GROUP BY reading_id
+  `).all(...(readingIds || []));
   for (const r of rows) map.set(r.reading_id, r);
   return map;
 }
 
-function buildBookDtos(db) {
-  const books = db.prepare('SELECT * FROM books ORDER BY id').all();
-  const readings = db.prepare('SELECT * FROM readings ORDER BY id').all();
+/** 构建图书 DTO；传 bookIds 时仅物化指定图书及其关联数据，避免全量加载。 */
+function buildBookDtos(db, bookIds = null) {
+  const only = bookIds ? [...new Set(bookIds.map(Number).filter((x) => Number.isInteger(x) && x > 0))] : null;
+  const books = only
+    ? (only.length ? db.prepare(`SELECT * FROM books WHERE id IN (${only.map(() => '?').join(',')}) ORDER BY id`).all(...only) : [])
+    : db.prepare('SELECT * FROM books ORDER BY id').all();
+  const readings = only
+    ? (books.length
+      ? db.prepare(`SELECT * FROM readings WHERE book_id IN (${books.map(() => '?').join(',')}) ORDER BY id`).all(...books.map((b) => b.id))
+      : [])
+    : db.prepare('SELECT * FROM readings ORDER BY id').all();
   const readers = getReaderMap(db);
-  const agg = getSessionAgg(db);
+  const agg = getSessionAgg(db, books.length ? readings.map((r) => r.id) : []);
   const byBook = new Map();
   for (const r of readings) {
     if (!byBook.has(r.book_id)) byBook.set(r.book_id, []);
@@ -188,7 +200,7 @@ function buildBookDtos(db) {
   const catMap = new Map(catDefs.map((c) => [c.id, c]));
   const fieldDefs = listCustomFields(db);
   const fieldMap = new Map(fieldDefs.map((f) => [f.id, f]));
-  const { cats: bookCats, vals: bookVals } = readBookTaxonomies(db);
+  const { cats: bookCats, vals: bookVals } = only ? readBookTaxonomies(db, books.map((b) => b.id)) : readBookTaxonomies(db);
   return books.map((row) => {
     const b = parseBookRow(row);
     const catIds = bookCats.get(b.id) || [];
@@ -252,81 +264,122 @@ function buildBookDtos(db) {
   });
 }
 
-function listBooks(db, query = {}) {
-  const allItems = buildBookDtos(db);
-  const shelfPool = allItems.filter((b) => b.shelf_state !== 'wishlist' && b.shelf_state !== 'archived');
-  const facets = {
-    categories: [...new Set(shelfPool.map((b) => b.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')),
-    genres: [...new Set(shelfPool.map((b) => b.genre).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')),
+function distinctBookValues(db, column, shelfOnly = false) {
+  const where = shelfOnly ? "WHERE shelf_state NOT IN ('wishlist','archived')" : '';
+  return db.prepare(`SELECT DISTINCT ${column} AS v FROM books ${where}`).all()
+    .map((r) => r.v).filter(Boolean).sort((a, b) => String(a).localeCompare(String(b), 'zh'));
+}
+
+function computeFacets(db) {
+  const shelfTags = db.prepare("SELECT tags FROM books WHERE shelf_state NOT IN ('wishlist','archived') AND tags <> ''").all();
+  const tagSet = new Set();
+  for (const r of shelfTags) for (const t of String(r.tags).split(',')) { const x = t.trim(); if (x) tagSet.add(x); }
+  const counts = db.prepare('SELECT shelf_state, COUNT(*) AS n FROM books GROUP BY shelf_state').all();
+  const byState = { shelf: 0, wishlist: 0, archived: 0 };
+  let all = 0;
+  for (const c of counts) { all += c.n; if (c.shelf_state in byState) byState[c.shelf_state] = c.n; }
+  const owned = byState.shelf;
+  return {
+    categories: distinctBookValues(db, 'category', true),
+    genres: distinctBookValues(db, 'genre', true),
     customCategories: listCustomCategories(db),
     customFields: listCustomFields(db),
-    locations: [...new Set(shelfPool.map((b) => b.location).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')),
-    tags: [...new Set(shelfPool.flatMap((b) => b.tags))].sort((a, b) => a.localeCompare(b, 'zh')),
-    publishers: [...new Set(allItems.map((b) => b.publisher).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')),
-    channels: [...new Set(allItems.map((b) => b.purchase_channel).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')),
-    shelfCounts: {
-      owned: shelfPool.length,
-      shelf: shelfPool.length,
-      wishlist: allItems.filter((b) => b.shelf_state === 'wishlist').length,
-      archived: allItems.filter((b) => b.shelf_state === 'archived').length,
-      all: allItems.length,
-    },
+    locations: distinctBookValues(db, 'location', true),
+    tags: [...tagSet].sort((a, b) => a.localeCompare(b, 'zh')),
+    publishers: distinctBookValues(db, 'publisher', false),
+    channels: distinctBookValues(db, 'purchase_channel', false),
+    shelfCounts: { owned, shelf: owned, wishlist: byState.wishlist, archived: byState.archived, all },
   };
-  let items = allItems;
+}
+
+/** 在 SQL 层完成筛选与排序键聚合，仅对当前页物化完整 DTO；保持与旧版完全一致的筛选/排序/ facets 语义。 */
+function listBooks(db, query = {}) {
+  const facets = computeFacets(db);
+  const where = [];
+  const params = [];
+  const push = (sql, ...vals) => { where.push(sql); params.push(...vals); };
+
   if (query.shelfState && query.shelfState !== 'all') {
-    if (query.shelfState === 'owned') items = items.filter((b) => b.shelf_state !== 'wishlist' && b.shelf_state !== 'archived');
-    else items = items.filter((b) => (b.shelf_state || 'shelf') === query.shelfState);
+    if (query.shelfState === 'owned') push("b.shelf_state NOT IN ('wishlist','archived')");
+    else push('COALESCE(b.shelf_state, ?) = ?', 'shelf', query.shelfState);
   }
   const q = str(query.query, 200).toLowerCase();
   if (q) {
-    items = items.filter((b) => {
-      const hay = [b.title, b.subtitle, b.authors, b.translators, b.publisher, b.isbn, b.series, b.tags_text, b.category, b.genre, b.description, b.location, b.purchase_channel,
-        ...(b.custom_categories || []).map((c) => c.name), ...Object.values(b.custom_fields || {})]
-        .join(' ').toLowerCase();
-      return hay.includes(q);
-    });
+    const like = `%${escapeLike(q)}%`;
+    push(`(
+      lower(
+        COALESCE(b.title,'') || ' ' || COALESCE(b.subtitle,'') || ' ' || COALESCE(b.authors,'') || ' ' ||
+        COALESCE(b.translators,'') || ' ' || COALESCE(b.publisher,'') || ' ' || COALESCE(b.isbn,'') || ' ' ||
+        COALESCE(b.series,'') || ' ' || COALESCE(b.tags,'') || ' ' || COALESCE(b.category,'') || ' ' ||
+        COALESCE(b.genre,'') || ' ' || COALESCE(b.description,'') || ' ' || COALESCE(b.location,'') || ' ' ||
+        COALESCE(b.purchase_channel,'')
+      ) LIKE ? ESCAPE '\\'
+      OR EXISTS (SELECT 1 FROM book_categories bc JOIN custom_categories cc ON cc.id = bc.category_id WHERE bc.book_id = b.id AND lower(cc.name) LIKE ? ESCAPE '\\')
+      OR EXISTS (SELECT 1 FROM book_field_values fv WHERE fv.book_id = b.id AND lower(fv.value) LIKE ? ESCAPE '\\')
+    )`, like, like, like);
   }
-  if (query.status && query.status !== 'all') items = items.filter((b) => b.status === query.status);
-  if (query.category) items = items.filter((b) => b.category === query.category);
-  if (query.genre) items = items.filter((b) => b.genre === query.genre);
+  if (query.status && query.status !== 'all') {
+    const r = (s) => `EXISTS (SELECT 1 FROM readings r WHERE r.book_id = b.id AND r.status = '${s}')`;
+    if (query.status === 'reading') push(r('reading'));
+    else if (query.status === 'paused') push(`NOT ${r('reading')} AND ${r('paused')}`);
+    else if (query.status === 'finished') push(`NOT ${r('reading')} AND NOT ${r('paused')} AND ${r('finished')}`);
+    else if (query.status === 'unread') push('NOT EXISTS (SELECT 1 FROM readings r WHERE r.book_id = b.id AND r.status IN (\'reading\',\'paused\',\'finished\'))');
+  }
+  if (query.category) push('b.category = ?', query.category);
+  if (query.genre) push('b.genre = ?', query.genre);
   if (query.ageBand) {
     const band = AGE_BANDS.find((x) => x.key === query.ageBand);
     if (band) {
-      if (band.key === 'all') items = items.filter((b) => (b.age_min == null && b.age_max == null) || ((b.age_min ?? 0) <= 0 && (b.age_max ?? 120) >= 120));
-      else items = items.filter((b) => {
-        const lo = b.age_min ?? 0;
-        const hi = b.age_max ?? 120;
-        return lo <= band.max && hi >= band.min;
-      });
+      if (band.key === 'all') push('((b.age_min IS NULL AND b.age_max IS NULL) OR (COALESCE(b.age_min,0) <= 0 AND COALESCE(b.age_max,120) >= 120))');
+      else push('COALESCE(b.age_min,0) <= ? AND COALESCE(b.age_max,120) >= ?', band.max, band.min);
     }
   }
   if (query.customCategory) {
-    const catId = Number(query.customCategory);
-    items = items.filter((b) => (b.custom_category_ids || []).includes(catId) || (b.custom_categories || []).some((c) => c.name === query.customCategory));
+    push('EXISTS (SELECT 1 FROM book_categories bc LEFT JOIN custom_categories cc ON cc.id = bc.category_id WHERE bc.book_id = b.id AND (bc.category_id = ? OR cc.name = ?))',
+      Number(query.customCategory) || -1, query.customCategory);
   }
   if (query.customField && query.customFieldValue) {
-    const fname = str(query.customField, 40);
-    const fval = str(query.customFieldValue, 200).toLowerCase();
-    items = items.filter((b) => String((b.custom_fields || {})[fname] ?? '').toLowerCase().includes(fval));
+    push('EXISTS (SELECT 1 FROM book_field_values fv JOIN custom_fields cf ON cf.id = fv.field_id WHERE fv.book_id = b.id AND cf.name = ? AND lower(fv.value) LIKE ? ESCAPE \'\\\')',
+      str(query.customField, 40), `%${escapeLike(str(query.customFieldValue, 200).toLowerCase())}%`);
   }
-  if (query.location) items = items.filter((b) => b.location === query.location);
-  if (query.tag) items = items.filter((b) => b.tags.includes(query.tag));
-  if (query.channel) items = items.filter((b) => b.purchase_channel === query.channel);
-  if (query.publisher) items = items.filter((b) => b.publisher === query.publisher);
-  if (query.readerId) {
-    const rid = Number(query.readerId);
-    items = items.filter((b) => b.readers.some((r) => r.id === rid));
-  }
+  if (query.location) push('b.location = ?', query.location);
+  if (query.tag) push("instr(',' || COALESCE(b.tags,'') || ',', ',' || ? || ',') > 0", query.tag);
+  if (query.channel) push('b.purchase_channel = ?', query.channel);
+  if (query.publisher) push('b.publisher = ?', query.publisher);
+  if (query.readerId) push('EXISTS (SELECT 1 FROM readings r WHERE r.book_id = b.id AND r.reader_id = ?)', Number(query.readerId));
   if (query.missing && query.missing !== 'all') {
-    const checks = {
-      purchase: (b) => b.purchase_price == null && !b.purchase_date && !b.purchase_channel,
-      word_count: (b) => !b.word_count,
-      published: (b) => !b.published_date || !b.publisher,
-      pages: (b) => !b.pages,
+    const map = {
+      purchase: '(b.purchase_price IS NULL AND COALESCE(b.purchase_date,\'\') = \'\' AND COALESCE(b.purchase_channel,\'\') = \'\')',
+      word_count: '(b.word_count IS NULL OR b.word_count = 0)',
+      published: '(COALESCE(b.published_date,\'\') = \'\' OR COALESCE(b.publisher,\'\') = \'\')',
+      pages: '(b.pages IS NULL)',
     };
-    if (checks[query.missing]) items = items.filter(checks[query.missing]);
+    if (map[query.missing]) push(map[query.missing]);
   }
+
   const sort = query.sort || 'recent';
+  // 仅当按阅读/时长/进度排序时才需要聚合，避免每次请求都全表扫描 sessions
+  const rows = db.prepare(`
+    SELECT b.id, b.title, b.authors, b.created_at, b.published_date, b.purchase_date,
+           b.purchase_price, b.word_count
+    FROM books b ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+  `).all(...params);
+  if (['reads', 'minutes', 'progress'].includes(sort) && rows.length) {
+    const agg = new Map(db.prepare(`
+      SELECT r.book_id, COUNT(*) AS reading_count,
+             SUM(COALESCE(sa.minutes,0)) AS total_minutes,
+             MAX(COALESCE(r.progress,0)) AS latest_progress
+      FROM readings r
+      LEFT JOIN (SELECT reading_id, SUM(minutes) AS minutes FROM sessions GROUP BY reading_id) sa ON sa.reading_id = r.id
+      GROUP BY r.book_id
+    `).all().map((a) => [a.book_id, a]));
+    for (const row of rows) {
+      const a = agg.get(row.id);
+      row.reading_count = a ? a.reading_count : 0;
+      row.total_minutes = a ? a.total_minutes : 0;
+      row.latest_progress = a ? a.latest_progress : 0;
+    }
+  }
   const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
   const sorters = {
     recent: (a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id,
@@ -340,8 +393,15 @@ function listBooks(db, query = {}) {
     minutes: (a, b) => b.total_minutes - a.total_minutes || b.reading_count - a.reading_count,
     progress: (a, b) => b.latest_progress - a.latest_progress,
   };
-  items.sort(sorters[sort] || sorters.recent);
-  return { items, total: items.length, facets };
+  rows.sort(sorters[sort] || sorters.recent);
+  const total = rows.length;
+  const limit = query.limit === 'all' ? total : clamp(Number(query.limit) || 200, 1, 1000);
+  const offset = Math.max(0, Number(query.offset) || 0);
+  const page = rows.slice(offset, offset + limit);
+  if (!page.length) return { items: [], total, facets };
+  const dtos = buildBookDtos(db, page.map((r) => r.id));
+  const byId = new Map(dtos.map((d) => [d.id, d]));
+  return { items: page.map((r) => byId.get(r.id)).filter(Boolean), total, facets };
 }
 
 function sessionDto(s) {
@@ -372,18 +432,36 @@ function buildReadingDto(db, row, ctx) {
   };
 }
 
-function buildReadingContext(db) {
-  const bookRows = db.prepare('SELECT * FROM books ORDER BY id').all();
-  const bookById = new Map(bookRows.map((b) => {
-    const p = parseBookRow(b);
-    return [p.id, p];
-  }));
+const BOOK_SUMMARY_COLS = 'id, title, authors, category, publisher, pages, word_count, shelf_state, cover_file, cover_url, isbn, created_at, updated_at';
+
+function lightBookMap(db, bookIds = null) {
+  if (bookIds) {
+    const ids = [...new Set(bookIds.map(Number).filter((x) => Number.isInteger(x) && x > 0))];
+    if (!ids.length) return new Map();
+    const ph = ids.map(() => '?').join(',');
+    return new Map(db.prepare(`SELECT ${BOOK_SUMMARY_COLS} FROM books WHERE id IN (${ph})`).all(...ids).map((b) => [b.id, parseBookRow(b)]));
+  }
+  return new Map(db.prepare(`SELECT ${BOOK_SUMMARY_COLS} FROM books ORDER BY id`).all().map((b) => [b.id, parseBookRow(b)]));
+}
+
+/** 仅加载所需 reading 的会话与聚合，避免全表 sessions 物化。 */
+function buildReadingContext(db, readingIds = null) {
   const readers = getReaderMap(db);
-  const agg = getSessionAgg(db);
+  const ids = readingIds === null ? db.prepare('SELECT id FROM readings').all().map((r) => r.id) : [...new Set(readingIds)];
+  let bookById = new Map();
+  if (ids.length) {
+    const ph = ids.map(() => '?').join(',');
+    const bookIds = db.prepare(`SELECT DISTINCT book_id FROM readings WHERE id IN (${ph})`).all(...ids).map((r) => r.book_id);
+    bookById = lightBookMap(db, bookIds);
+  }
+  const agg = getSessionAgg(db, ids);
   const sessionsByReading = new Map();
-  for (const s of db.prepare('SELECT * FROM sessions ORDER BY date DESC, id DESC').all()) {
-    if (!sessionsByReading.has(s.reading_id)) sessionsByReading.set(s.reading_id, []);
-    sessionsByReading.get(s.reading_id).push(s);
+  if (ids.length) {
+    const ph = ids.map(() => '?').join(',');
+    for (const s of db.prepare(`SELECT * FROM sessions WHERE reading_id IN (${ph}) ORDER BY date DESC, id DESC`).all(...ids)) {
+      if (!sessionsByReading.has(s.reading_id)) sessionsByReading.set(s.reading_id, []);
+      sessionsByReading.get(s.reading_id).push(s);
+    }
   }
   return { bookById, readers, agg, sessionsByReading };
 }
@@ -391,58 +469,70 @@ function buildReadingContext(db) {
 function getReadingDto(db, id) {
   const row = db.prepare('SELECT * FROM readings WHERE id = ?').get(id);
   if (!row) return null;
-  return buildReadingDto(db, row, buildReadingContext(db));
+  return buildReadingDto(db, row, buildReadingContext(db, [id]));
 }
 
 function listReadings(db, query = {}) {
-  const ctx = buildReadingContext(db);
-  let rows = db.prepare('SELECT * FROM readings ORDER BY (status = \'reading\') DESC, COALESCE(finished_at, started_at) DESC, id DESC').all();
-  if (query.readerId) rows = rows.filter((r) => r.reader_id === Number(query.readerId));
-  if (query.bookId) rows = rows.filter((r) => r.book_id === Number(query.bookId));
-  if (query.status && query.status !== 'all') rows = rows.filter((r) => r.status === query.status);
+  const where = [];
+  const params = [];
+  if (query.readerId) { where.push('reader_id = ?'); params.push(Number(query.readerId)); }
+  if (query.bookId) { where.push('book_id = ?'); params.push(Number(query.bookId)); }
+  if (query.status && query.status !== 'all') { where.push('status = ?'); params.push(query.status); }
+  const rows = db.prepare(`SELECT * FROM readings ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY (status = 'reading') DESC, COALESCE(finished_at, started_at) DESC, id DESC`).all(...params);
+  const ctx = buildReadingContext(db, rows.map((r) => r.id));
   return rows.map((r) => buildReadingDto(db, r, ctx));
 }
 
 function listNotes(db, query = {}) {
-  const ctx = buildReadingContext(db);
+  const readers = getReaderMap(db);
   const type = str(query.type, 20) || 'all';
+  const limit = query.limit ? clamp(Number(query.limit) || 50, 1, 500) : 200;
+  const q = str(query.q, 100).toLowerCase();
+  const rFilters = [];
+  const rParams = [];
+  if (query.readerId) { rFilters.push('r.reader_id = ?'); rParams.push(Number(query.readerId)); }
+  if (query.bookId) { rFilters.push('r.book_id = ?'); rParams.push(Number(query.bookId)); }
   let rows = [];
+  let total = 0;
+  // 两类笔记各自在 SQL 层排序并 LIMIT，再合并取前 limit；total 用 COUNT 精确计算，避免全量物化
   if (type !== 'review') {
-    let srows = db.prepare(`
-      SELECT s.*, r.book_id, r.reader_id FROM sessions s JOIN readings r ON r.id = s.reading_id
-      WHERE (trim(s.note) <> '' OR trim(s.quote) <> '') ORDER BY s.date DESC, s.id DESC
-    `).all();
-    if (type === 'quote') srows = srows.filter((s) => s.quote && s.quote.trim());
+    const cond = ["(trim(s.note) <> '' OR trim(s.quote) <> '')"];
+    if (type === 'quote') cond.push("trim(s.quote) <> ''");
+    if (rFilters.length) cond.push(...rFilters);
+    if (q) cond.push("instr(lower(s.note || ' ' || s.quote || ' ' || COALESCE(bk.title,'') || ' ' || COALESCE(rd.name,'')), ?) > 0");
+    const p = [...rParams, ...(q ? [q] : [])];
+    const from = 'FROM sessions s JOIN readings r ON r.id = s.reading_id LEFT JOIN books bk ON bk.id = r.book_id LEFT JOIN readers rd ON rd.id = r.reader_id';
+    total += db.prepare(`SELECT COUNT(*) AS n ${from} WHERE ${cond.join(' AND ')}`).get(...p).n;
+    const srows = db.prepare(`SELECT s.*, r.book_id, r.reader_id ${from} WHERE ${cond.join(' AND ')} ORDER BY s.date DESC, s.id DESC LIMIT ?`).all(...p, limit);
     rows.push(...srows.map((s) => ({
-      ...s, kind: 'session', uid: `s-${s.id}`, rating: null,
-      book: ctx.bookById.get(s.book_id) || null,
-      reader: ctx.readers.get(s.reader_id) || null,
+      ...s, kind: 'session', uid: `s-${s.id}`, rating: null, book: null, reader: null,
     })));
   }
   if (type === 'all' || type === 'review') {
-    const rrows = db.prepare("SELECT id, book_id, reader_id, review, rating, status, progress, finished_at, updated_at FROM readings WHERE trim(review) <> ''").all();
+    const cond = ["trim(readings.review) <> ''"];
+    if (rFilters.length) cond.push(...rFilters.map((s) => s.replace('r.', 'readings.')));
+    if (q) cond.push("instr(lower(COALESCE(readings.review,'') || '  ' || COALESCE(bk.title,'') || ' ' || COALESCE(rd.name,'')), ?) > 0");
+    const p = [...rParams, ...(q ? [q] : [])];
+    const from = 'FROM readings LEFT JOIN books bk ON bk.id = readings.book_id LEFT JOIN readers rd ON rd.id = readings.reader_id';
+    total += db.prepare(`SELECT COUNT(*) AS n ${from} WHERE ${cond.join(' AND ')}`).get(...p).n;
+    const rrows = db.prepare(`SELECT readings.id, readings.book_id, readings.reader_id, readings.review, readings.rating, readings.status, readings.progress, readings.finished_at, readings.updated_at ${from} WHERE ${cond.join(' AND ')} ORDER BY COALESCE(readings.finished_at, substr(readings.updated_at,1,10)) DESC, readings.id DESC LIMIT ?`).all(...p, limit);
     rows.push(...rrows.map((r) => {
       const date = r.finished_at || String(r.updated_at || '').slice(0, 10);
       return {
         id: r.id, reading_id: r.id, book_id: r.book_id, reader_id: r.reader_id, date,
         start_time: '', minutes: 0, pages_read: 0, progress: r.progress, quote: '', note: r.review,
         rating: r.rating, status: r.status, created_at: r.updated_at,
-        kind: 'review', uid: `r-${r.id}`,
-        book: ctx.bookById.get(r.book_id) || null,
-        reader: ctx.readers.get(r.reader_id) || null,
+        kind: 'review', uid: `r-${r.id}`, book: null, reader: null,
       };
     }));
   }
-  if (query.readerId) rows = rows.filter((s) => s.reader_id === Number(query.readerId));
-  if (query.bookId) rows = rows.filter((s) => s.book_id === Number(query.bookId));
-  const q = str(query.q, 100).toLowerCase();
-  if (q) rows = rows.filter((s) => `${s.note} ${s.quote} ${s.book?.title || ''} ${s.reader?.name || ''}`.toLowerCase().includes(q));
   rows.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id || (a.kind === 'review' ? -1 : 1));
-  const total = rows.length;
-  const limit = query.limit ? clamp(Number(query.limit) || 50, 1, 500) : 200;
+  const top = rows.slice(0, limit);
+  const bookById = lightBookMap(db, top.map((s) => s.book_id));
+  for (const s of top) { s.book = bookById.get(s.book_id) || null; s.reader = readers.get(s.reader_id) || null; }
   return {
     total,
-    items: rows.slice(0, limit).map((s) => ({
+    items: top.map((s) => ({
       ...s,
       book: s.book ? { id: s.book.id, title: s.book.title, authors: s.book.authors, cover_endpoint: s.book.cover_endpoint, category: s.book.category } : null,
     })),
@@ -459,11 +549,21 @@ function computeStreakFromDates(dates, today) {
   return current;
 }
 
+const ACTIVE_PREVIEW_LIMIT = 50;
+
 function listReaders(db) {
   const today = todayStr();
   const year = today.slice(0, 4);
   const readers = db.prepare('SELECT * FROM readers ORDER BY id').all();
-  const ctx = buildReadingContext(db);
+  // 每个读者仅预览最近 ACTIVE_PREVIEW_LIMIT 条在读，收集全部预览 id 一次性构建上下文
+  const previewIds = db.prepare(`
+    SELECT id FROM (
+      SELECT id, ROW_NUMBER() OVER (PARTITION BY reader_id ORDER BY updated_at DESC, id DESC) AS rn
+      FROM readings WHERE status IN ('reading','paused')
+    ) WHERE rn <= ?
+  `).all(ACTIVE_PREVIEW_LIMIT).map((x) => x.id);
+  const ctx = buildReadingContext(db, previewIds);
+  const previewSet = new Set(previewIds);
   return readers.map((r) => {
     const readings = db.prepare('SELECT * FROM readings WHERE reader_id = ? ORDER BY id DESC').all(r.id);
     const sessions = db.prepare(`
@@ -496,9 +596,14 @@ function listReaders(db) {
         currentStreak: computeStreakFromDates(dates, today),
       },
       goal: r.yearly_goal ? { year: Number(year), target: r.yearly_goal, finished: finishedThisYear, percent: Math.min(100, Math.round((finishedThisYear / r.yearly_goal) * 100)) } : null,
-      active: active.map((x) => buildReadingDto(db, x, ctx)),
+      active: active.filter((x) => previewSet.has(x.id)).map((x) => buildReadingDto(db, x, ctx)),
     };
   });
+}
+
+function orderByIds(dtos, ids) {
+  const m = new Map(dtos.map((d) => [d.id, d]));
+  return ids.map((id) => m.get(id)).filter(Boolean);
 }
 
 function overview(db) {
@@ -507,12 +612,11 @@ function overview(db) {
   const [y, m, d] = today.split('-').map(Number);
   const dow = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;
   const weekStart = addDays(today, -dow);
-  const books = buildBookDtos(db);
   const readers = listReaders(db);
-  const ctx = buildReadingContext(db);
-  const readingRows = db.prepare("SELECT * FROM readings ORDER BY updated_at DESC, id DESC").all();
-  const currentlyReading = readingRows.filter((r) => r.status === 'reading').map((r) => buildReadingDto(db, r, ctx));
-  const paused = readingRows.filter((r) => r.status === 'paused').map((r) => buildReadingDto(db, r, ctx));
+  const activeRows = db.prepare("SELECT * FROM readings WHERE status IN ('reading','paused') ORDER BY updated_at DESC, id DESC LIMIT ?").all(ACTIVE_PREVIEW_LIMIT * 2);
+  const ctx = buildReadingContext(db, activeRows.map((r) => r.id));
+  const currentlyReading = activeRows.filter((r) => r.status === 'reading').slice(0, ACTIVE_PREVIEW_LIMIT).map((r) => buildReadingDto(db, r, ctx));
+  const paused = activeRows.filter((r) => r.status === 'paused').slice(0, ACTIVE_PREVIEW_LIMIT).map((r) => buildReadingDto(db, r, ctx));
   const notes = listNotes(db, { limit: 4 }).items;
   const totals = db.prepare(`
     SELECT COALESCE(SUM(CASE WHEN s.date LIKE ? THEN s.minutes ELSE 0 END),0) AS month_minutes,
@@ -521,16 +625,33 @@ function overview(db) {
            COUNT(*) AS total_sessions
     FROM sessions s
   `).get(`${month}%`, weekStart);
-  const finishedTotal = readingRows.filter((r) => r.status === 'finished').length;
-  const shelfBooks = books.filter((b) => b.shelf_state !== 'wishlist' && b.shelf_state !== 'archived');
+  const finishedTotal = db.prepare("SELECT COUNT(*) AS n FROM readings WHERE status = 'finished'").get().n;
+  const shelfLight = db.prepare(`
+    SELECT b.id, b.category, b.created_at,
+           COALESCE(agg.reading_count,0) AS reading_count, COALESCE(agg.total_minutes,0) AS total_minutes
+    FROM books b
+    LEFT JOIN (
+      SELECT r.book_id, COUNT(*) AS reading_count,
+             SUM(COALESCE(sa.minutes,0)) AS total_minutes
+      FROM readings r
+      LEFT JOIN (SELECT reading_id, SUM(minutes) AS minutes FROM sessions GROUP BY reading_id) sa ON sa.reading_id = r.id
+      GROUP BY r.book_id
+    ) agg ON agg.book_id = b.id
+    WHERE b.shelf_state NOT IN ('wishlist','archived') ORDER BY b.id
+  `).all();
+  const shelfCount = shelfLight.length;
+  const wishlistCount = db.prepare("SELECT COUNT(*) AS n FROM books WHERE shelf_state = 'wishlist'").get().n;
   const allPlans = listPlans(db).items;
-  const categories = [...shelfBooks.reduce((map, b) => {
+  const categories = [...shelfLight.reduce((map, b) => {
     const k = b.category || '未分类';
     map.set(k, (map.get(k) || 0) + 1);
     return map;
   }, new Map())].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
-  const recentBooks = [...shelfBooks].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id).slice(0, 5);
-  const featured = [...shelfBooks].sort((a, b) => b.reading_count - a.reading_count || b.total_minutes - a.total_minutes).slice(0, 6);
+  const recentIds = [...shelfLight].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id).slice(0, 5).map((b) => b.id);
+  const featuredIds = [...shelfLight].sort((a, b) => b.reading_count - a.reading_count || b.total_minutes - a.total_minutes).slice(0, 6).map((b) => b.id);
+  const cardDtos = buildBookDtos(db, [...new Set([...recentIds, ...featuredIds])]);
+  const recentBooks = orderByIds(cardDtos, recentIds);
+  const featured = orderByIds(cardDtos, featuredIds);
   return {
     version: APP_VERSION,
     familyName: getSetting(db, 'family_name', '我们的家'),
@@ -538,15 +659,16 @@ function overview(db) {
     demoLoaded: getSetting(db, 'demo_loaded', '0') === '1',
     today,
     stats: {
-      books: shelfBooks.length,
-      wishlistCount: books.filter((b) => b.shelf_state === 'wishlist').length,
+      books: shelfCount,
+      wishlistCount,
       activePlanCount: allPlans.filter((p) => p.kind === 'plan' && p.status === 'active' && p.pace !== 'done').length,
       overduePlanCount: allPlans.filter((p) => p.pace === 'overdue').length,
       queueCount: allPlans.filter((p) => p.kind === 'queue' && p.status === 'active').length,
       stalledCount: computeStalledReadings(db).length,
       reviewsCount: db.prepare("SELECT COUNT(*) AS n FROM readings WHERE trim(review) <> ''").get().n,
       readers: readers.length,
-      readingNow: currentlyReading.length,
+      readingNow: db.prepare("SELECT COUNT(*) AS n FROM readings WHERE status = 'reading'").get().n,
+      readingNowReaders: db.prepare("SELECT COUNT(DISTINCT reader_id) AS n FROM readings WHERE status = 'reading'").get().n,
       finishedTotal,
       notesCount: db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE trim(note) <> '' OR trim(quote) <> ''").get().n,
       totalMinutes: totals.total_minutes,
@@ -854,28 +976,7 @@ function importBooksCsv(db, coversDir, csvText) {
 
 /* ----------------------------- 备份 ----------------------------- */
 
-function exportBackup(db) {
-  const settings = {};
-  for (const r of db.prepare('SELECT key, value FROM settings').all()) settings[r.key] = r.value;
-  settings.family_name = getSetting(db, 'family_name', '我们的家');
-  return {
-    app: 'family-shelf',
-    version: 4,
-    exportedAt: nowISO(),
-    settings,
-    readers: db.prepare('SELECT * FROM readers ORDER BY id').all(),
-    books: db.prepare('SELECT * FROM books ORDER BY id').all(),
-    readings: db.prepare('SELECT * FROM readings ORDER BY id').all(),
-    sessions: db.prepare('SELECT * FROM sessions ORDER BY id').all(),
-    plans: db.prepare('SELECT * FROM reading_plans ORDER BY id').all(),
-    milestones: db.prepare('SELECT * FROM milestones ORDER BY id').all(),
-    reviews: db.prepare('SELECT * FROM reviews ORDER BY id').all(),
-    custom_categories: listCustomCategories(db),
-    book_categories: db.prepare('SELECT * FROM book_categories').all(),
-    custom_fields: listCustomFields(db),
-    book_field_values: db.prepare('SELECT * FROM book_field_values').all(),
-  };
-}
+const { exportBackup } = require('./backup-payload.cjs');
 
 function restoreBackup(db, payload) {
   if (!payload || payload.app !== 'family-shelf' || !Array.isArray(payload.readers) || !Array.isArray(payload.books)) {
@@ -1026,6 +1127,8 @@ function createApp(options = {}) {
     restorePayload: (payload) => restoreBackup(db, payload),
   });
   app.locals.backupManager = backupManager;
+  const metadataCache = createMetadataCache(db);
+  app.locals.metadataCache = metadataCache;
 
   // 所有写操作成功后触发及时自动备份；删除/清空/覆盖等高危操作前强制写保护快照
   const DANGEROUS_ROUTES = [
@@ -1073,6 +1176,17 @@ function createApp(options = {}) {
       setSetting(db, 'family_name', name);
     }
     res.json({ familyName: getSetting(db, 'family_name', '我们的家'), onboarded: getSetting(db, 'onboarded', '0') === '1', demoLoaded: getSetting(db, 'demo_loaded', '0') === '1', version: APP_VERSION, dataDir });
+  });
+
+  // 更新设置仅允许本机桌面访问，局域网手机端严格隔离
+  api.get('/update-settings', (req, res) => {
+    if (!(options.isLoopbackFn || isLoopback)(req)) throw httpError(403, '仅本机电脑可读取更新设置', 'LOCAL_ONLY');
+    res.json(getUpdateSettings(db));
+  });
+
+  api.put('/update-settings', (req, res) => {
+    if (!(options.isLoopbackFn || isLoopback)(req)) throw httpError(403, '仅本机电脑可修改更新设置', 'LOCAL_ONLY');
+    res.json(setUpdateSettings(db, req.body || {}));
   });
 
   api.post('/onboarding', (req, res) => {
@@ -1183,7 +1297,8 @@ function createApp(options = {}) {
   api.get('/books/check-isbn', (req, res) => {
     const norm = normalizeISBN(str(req.query.isbn, 40));
     if (!norm.valid) throw httpError(400, norm.reason || 'ISBN 格式不正确', 'INVALID_ISBN');
-    const dto = buildBookDtos(db).find((b) => b.isbn === norm.isbn13);
+    const match = db.prepare('SELECT id FROM books WHERE isbn = ?').get(norm.isbn13);
+    const dto = match ? buildBookDtos(db, [match.id])[0] : null;
     if (!dto) return res.json({ exists: false, isbn: norm.isbn13, isbn10: norm.isbn10, book: null });
     res.json({
       exists: true,
@@ -1202,9 +1317,10 @@ function createApp(options = {}) {
 
   api.get('/books/:id', (req, res) => {
     const id = Number(req.params.id);
-    const book = buildBookDtos(db).find((b) => b.id === id);
+    const book = buildBookDtos(db, [id])[0];
     if (!book) throw httpError(404, '图书不存在');
-    const ctx = buildReadingContext(db);
+    const rRows = db.prepare('SELECT id FROM readings WHERE book_id = ?').all(id).map((r) => r.id);
+    const ctx = buildReadingContext(db, rRows);
     const readings = db.prepare('SELECT * FROM readings WHERE book_id = ? ORDER BY (status = \'reading\') DESC, started_at DESC, id DESC').all(id)
       .map((r) => buildReadingDto(db, r, ctx));
     res.json({ item: { ...book, readings } });
@@ -1248,7 +1364,7 @@ function createApp(options = {}) {
       applyBookTaxonomies(db, newId, body);
       return newId;
     });
-    const item = buildBookDtos(db).find((b) => b.id === id);
+    const item = buildBookDtos(db, [id])[0];
     res.status(201).json({ item });
   });
 
@@ -1288,7 +1404,7 @@ function createApp(options = {}) {
       throw err;
     }
     if (oldCover && oldCover !== newCover) removeCoverFile(coversDir, oldCover);
-    const item = buildBookDtos(db).find((b) => b.id === id);
+    const item = buildBookDtos(db, [id])[0];
     res.json({ item });
   });
 
@@ -1308,7 +1424,7 @@ function createApp(options = {}) {
     if (!existing.isbn) throw httpError(400, '这本书还没有 ISBN，无法在线补全');
     let result;
     try {
-      result = await lookupByISBN(existing.isbn, { fetchImpl, timeoutMs: metaTimeoutMs });
+      result = await metadataCache.resolve(existing.isbn, () => lookupByISBN(existing.isbn, { fetchImpl, timeoutMs: metaTimeoutMs }));
     } catch (err) {
       throw httpError(err.status || 502, err.message || '元数据查询失败');
     }
@@ -1354,7 +1470,7 @@ function createApp(options = {}) {
     }
     const keys = Object.keys(updates);
     db.prepare(`UPDATE books SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => updates[k]), id);
-    const item = buildBookDtos(db).find((b) => b.id === id);
+    const item = buildBookDtos(db, [id])[0];
     res.json({ item, providers: result.providers });
   });
 
@@ -1363,7 +1479,7 @@ function createApp(options = {}) {
   api.get('/metadata/isbn/:isbn', async (req, res) => {
     let result;
     try {
-      result = await lookupByISBN(req.params.isbn, { fetchImpl, timeoutMs: metaTimeoutMs });
+      result = await metadataCache.resolve(req.params.isbn, () => lookupByISBN(req.params.isbn, { fetchImpl, timeoutMs: metaTimeoutMs }));
     } catch (err) {
       throw httpError(err.status || 500, err.message || 'ISBN 查询失败', err.code);
     }

@@ -177,7 +177,7 @@ export function ProviderPills({ providers = [] }) {
     <div className="provider-pills">
       {providers.map((p) => (
         <span key={p.id} className={`provider-pill ${clsFor(p.status)}`} title={p.message}>
-          {iconFor(p.status)}{p.name || { neodb: 'NeoDB', openlibrary: 'Open Library', google: 'Google Books' }[p.id] || p.id}
+          {iconFor(p.status)}{p.name || { douban: '豆瓣读书', neodb: 'NeoDB', openlibrary: 'Open Library', google: 'Google Books' }[p.id] || p.id}
           <em>{p.message}</em>
         </span>
       ))}

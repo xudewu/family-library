@@ -35,6 +35,10 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
+      - name: Generate update manifests and incremental patch
+        shell: bash
+        run: node scripts/build-patch.js release
+
       - name: Create release if needed
         shell: bash
         env:
@@ -47,7 +51,7 @@ jobs:
             gh release create "$TAG" --title "家藏书架 ${TAG}" --generate-notes --target "${GITHUB_SHA}"
           fi
 
-      - name: Upload installer assets
+      - name: Upload installer and update assets
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -55,8 +59,8 @@ jobs:
           shopt -u failglob
           shopt -s nullglob
           FILES=()
-          for f in release/*.exe release/*.blockmap release/latest.yml; do
+          for f in release/*.exe release/*.blockmap release/latest.yml release/patch.yml release/familyshelf-patch-*.bin; do
             if [ -f "$f" ]; then FILES+=("$f"); fi
           done
-          if [ ${#FILES[@]} -eq 0 ]; then echo "No release assets found"; ls -la release; exit 1; fi
+          if [ ${#FILES[@]} -eq 0 ]; then echo "No release assets found"; ls -la release dist; exit 1; fi
           gh release upload "$TAG" "${FILES[@]}" --clobber

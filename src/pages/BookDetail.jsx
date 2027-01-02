@@ -56,7 +56,7 @@ export default function BookDetail({ bookId, readers, navigate, bump, toast, dat
     setRefreshing(true);
     try {
       const res = await api(`/books/${book.id}/refresh-metadata`, { method: 'POST' });
-      const okNames = (res.providers || []).filter((p) => p.status === 'ok').map((p) => ({ neodb: 'NeoDB', openlibrary: 'Open Library', google: 'Google Books' }[p.id] || p.id));
+      const okNames = (res.providers || []).filter((p) => p.status === 'ok').map((p) => ({ douban: '豆瓣读书', neodb: 'NeoDB', openlibrary: 'Open Library', google: 'Google Books' }[p.id] || p.id));
       toast?.(`元数据已更新${okNames.length ? `（来源：${okNames.join('、')}）` : ''}`, 'success');
       bump?.();
     } catch (err) {

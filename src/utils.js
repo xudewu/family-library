@@ -137,7 +137,7 @@ export const READER_EMOJIS = ['📖', '🌿', '✨', '🚀', '🌙', '☀️', '
 
 export function sourceLabel(source) {
   const map = {
-    neodb: 'NeoDB', openlibrary: 'Open Library', google: 'Google Books', manual: '手动录入', demo: '示例数据', import: 'CSV 导入',
+    douban: '豆瓣读书', neodb: 'NeoDB', openlibrary: 'Open Library', google: 'Google Books', manual: '手动录入', demo: '示例数据', import: 'CSV 导入',
   };
   return map[source] || source || '手动录入';
 }

@@ -2,15 +2,19 @@
 
 /**
  * 及时自动备份与数据安全：
- * - 每次数据变更后防抖合并，及时写出一份完整 JSON 快照到 dataDir/backups/auto-*.json
- * - 删除图书 / 清空 / 恢复等高危操作前强制写 before-*.json 保护快照
+ * - 每次数据变更后防抖合并，及时写出完整 JSON 快照到 dataDir/backups/auto-*.json
+ *   （高频自动备份在后台 Worker 线程完成序列化与写盘，主线程零阻塞）
+ * - 删除图书 / 清空 / 恢复等高危操作前同步立即写 before-*.json 保护快照
+ *   （不受自动备份开关影响，且必须早于删除执行，保证快照包含被删数据）
  * - 自动轮转仅清理超额的自动备份（单文件 unlink，保留保护快照）
  * - 文件名严格白名单，杜绝路径穿越；原子写入（先写 .tmp 再 rename）
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { Worker } = require('node:worker_threads');
 const { getSetting, setSetting } = require('./db.cjs');
+const { exportBackup } = require('./backup-payload.cjs');
 
 const BACKUP_DIR = 'backups';
 const AUTO_KEEP_DEFAULT = 30;
@@ -27,13 +31,15 @@ function safeName(name) {
   return /^(auto|before|manual)-\d{8}-\d{6}-\d{3}\.json$/.test(String(name || '')) ? String(name) : null;
 }
 
-function createBackupManager({ db, dataDir, makePayload, restorePayload }) {
+function createBackupManager({ db, dataDir, restorePayload }) {
   const dir = path.join(dataDir, BACKUP_DIR);
+  const dbPath = path.join(dataDir, 'library.db');
   fs.mkdirSync(dir, { recursive: true });
   let timer = null;
   let pendingReason = '';
   let lastProtectedAt = 0;
   let closed = false;
+  const workers = new Set();
 
   function enabled() {
     return getSetting(db, 'auto_backup_enabled', '1') !== '0';
@@ -68,14 +74,7 @@ function createBackupManager({ db, dataDir, makePayload, restorePayload }) {
     }
   }
 
-  function writeNow(kind = 'auto', reason = '') {
-    const name = `${kind}-${stamp()}.json`;
-    const full = path.join(dir, name);
-    const tmp = `${full}.tmp`;
-    const payload = makePayload();
-    payload.backupReason = reason || (kind === 'before' ? '高危操作前保护快照' : '数据变更后自动备份');
-    fs.writeFileSync(tmp, JSON.stringify(payload), 'utf8');
-    fs.renameSync(tmp, full);
+  function afterWrite(kind) {
     if (kind === 'auto') {
       prune('auto', keepCount());
       setSetting(db, 'last_auto_backup', new Date().toISOString());
@@ -84,10 +83,52 @@ function createBackupManager({ db, dataDir, makePayload, restorePayload }) {
     } else {
       prune('manual', 20);
     }
+  }
+
+  function writeNow(kind = 'auto', reason = '') {
+    const name = `${kind}-${stamp()}.json`;
+    const full = path.join(dir, name);
+    const tmp = `${full}.tmp`;
+    const payload = exportBackup(db);
+    payload.backupReason = reason || (kind === 'before' ? '高危操作前保护快照' : '数据变更后自动备份');
+    fs.writeFileSync(tmp, JSON.stringify(payload), 'utf8');
+    fs.renameSync(tmp, full);
+    afterWrite(kind);
     return { name, size: fs.statSync(full).size, createdAt: new Date().toISOString() };
   }
 
-  /** 数据变更后调用：防抖合并短时间内的连续写，及时落盘 */
+  /** 后台线程写自动备份：序列化 + 磁盘 IO 均不占用主线程。 */
+  function writeAsync(reason = '') {
+    const name = `auto-${stamp()}.json`;
+    const full = path.join(dir, name);
+    const tmp = `${full}.tmp`;
+    let worker;
+    try {
+      worker = new Worker(path.join(__dirname, 'backup-worker.cjs'), {
+        workerData: { dbPath, full, tmp, reason: reason || '数据变更后自动备份' },
+      });
+    } catch (err) {
+      console.error('[auto-backup worker spawn]', err);
+      try { writeNow('auto', reason); } catch (e) { console.error('[auto-backup]', e); }
+      return null;
+    }
+    workers.add(worker);
+    worker.on('message', (msg) => {
+      workers.delete(worker);
+      if (msg && msg.ok) {
+        if (!closed) {
+          try { afterWrite('auto'); } catch (e) { console.error('[auto-backup prune]', e); }
+        }
+      } else {
+        console.error('[auto-backup worker]', msg && msg.error);
+      }
+    });
+    worker.on('error', (err) => { workers.delete(worker); console.error('[auto-backup worker error]', err); });
+    worker.on('exit', () => { workers.delete(worker); });
+    return worker;
+  }
+
+  /** 数据变更后调用：防抖合并短时间内的连续写，及时落盘（后台线程执行）。 */
   function onWrite(reason = '') {
     if (closed || !enabled()) return;
     if (Date.now() - lastProtectedAt < 1500) return; // 紧邻的高危操作保护快照已覆盖
@@ -95,19 +136,19 @@ function createBackupManager({ db, dataDir, makePayload, restorePayload }) {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      try { writeNow('auto', pendingReason); } catch (err) { console.error('[auto-backup]', err); }
+      const why = pendingReason;
       pendingReason = '';
+      try { writeAsync(why); } catch (err) { console.error('[auto-backup]', err); }
     }, DEBOUNCE_MS);
   }
 
-  /** 高危操作前立即写保护快照（不受自动备份开关影响，数据安全优先） */
+  /** 高危操作前同步立即写保护快照（不受自动备份开关影响，数据安全优先）。 */
   function beforeDangerous(reason = '高危操作前') {
     if (closed) return null;
     lastProtectedAt = Date.now();
     if (timer) { clearTimeout(timer); timer = null; pendingReason = ''; }
     try {
-      const res = writeNow('before', reason);
-      return res;
+      return writeNow('before', reason);
     } catch (err) {
       console.error('[before-backup]', err);
       return null;
@@ -151,11 +192,15 @@ function createBackupManager({ db, dataDir, makePayload, restorePayload }) {
     };
   }
 
-  /** 关闭前立即补写尚未落盘的自动备份，避免最后一次变更丢失 */
+  /** 关闭前同步补写尚未落盘的自动备份，并终止在途 Worker，避免最后一次变更丢失。 */
   function flush() {
     if (timer) { clearTimeout(timer); timer = null; }
-    if (closed || !enabled() || !pendingReason) return;
-    try { writeNow('auto', pendingReason); } catch (err) { console.error('[auto-backup]', err); }
+    const needFlush = enabled() && (pendingReason || workers.size > 0);
+    for (const w of workers) { try { w.terminate(); } catch { /* ignore */ } }
+    workers.clear();
+    if (needFlush) {
+      try { writeNow('auto', pendingReason || '关闭前补写自动备份'); } catch (err) { console.error('[auto-backup flush]', err); }
+    }
     pendingReason = '';
   }
 

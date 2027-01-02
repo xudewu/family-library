@@ -69,8 +69,8 @@ export default function Readers({ readers, navigate, bump, toast, dataVersion, o
               </div>
 
               <div className="reader-active">
-                <div className="reader-active-head"><span>正在读</span><em>{r.active.length ? `${r.active.length} 本` : '暂无'}</em></div>
-                {r.active.length === 0 ? (
+                <div className="reader-active-head"><span>正在读</span><em>{r.stats.activeCount ? `${r.stats.activeCount} 本` : '暂无'}</em></div>
+                {r.stats.activeCount === 0 ? (
                   <p className="reader-active-empty">还没有正在阅读的书。去藏书里为 {r.name} 挑一本吧。</p>
                 ) : (
                   r.active.slice(0, 2).map((rd) => (
